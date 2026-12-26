@@ -1,0 +1,195 @@
+import { createHash } from 'node:crypto';
+import path from 'node:path';
+import ts from 'typescript';
+import type { Edge, Facts, Kind, Mention, Node } from './types.ts';
+
+const TEST_CALLS = new Set(['test', 'it']);
+const GROUP_CALLS = new Set(['describe', 'suite']);
+const TEST_FILE = /(\.|-|_)(test|spec)\.[cm]?[jt]sx?$|(^|\/)(__tests__|tests?)\//;
+
+const OPTIONS: ts.CompilerOptions = {
+  allowJs: true, noEmit: true, skipLibCheck: true, allowImportingTsExtensions: true, resolveJsonModule: true,
+  target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, jsx: ts.JsxEmit.Preserve, types: []
+};
+
+/** Read functions, classes, tests and what each one uses, with names resolved by the TypeScript checker. */
+export function readTypeScript(root: string, files: string[]): Facts {
+  const config = ts.readConfigFile(path.join(root, 'tsconfig.json'), ts.sys.readFile).config as { compilerOptions?: { paths?: ts.MapLike<string[]>; baseUrl?: string } } | undefined;
+  const paths = config?.compilerOptions?.paths;
+  const base = path.resolve(root, config?.compilerOptions?.baseUrl ?? '.');
+  const absolute = paths && Object.fromEntries(Object.entries(paths).map(([k, v]) => [k, v.map((p) => path.resolve(base, p))]));
+  const program = ts.createProgram(files.map((f) => path.join(root, f)), absolute ? { ...OPTIONS, paths: absolute } : OPTIONS);
+  const checker = program.getTypeChecker();
+
+  const nodes: Node[] = [];
+  const mentions: Mention[] = [];
+  const edges = new Map<string, Edge>();
+  const owners = new Map<ts.Node, string>();
+  const used = new Map<string, number>();
+  const link = (from: string, to: string, line: number, sure: boolean): void => {
+    if (from === to) return;
+    const key = `${from}\n${to}`;
+    const old = edges.get(key);
+    if (!old || (sure && !old.sure)) edges.set(key, { from, to, line, sure });
+  };
+
+  const sources = files.flatMap((file) => {
+    const source = program.getSourceFile(path.join(root, file));
+    return source ? [{ file, source }] : [];
+  });
+
+  // First pass: name everything, so that uses can point forwards and across files.
+  for (const { file, source } of sources) {
+    const lineOf = (pos: number): number => source.getLineAndCharacterOfPosition(pos).line + 1;
+    const add = (node: ts.Node, name: string, kind: Kind): string => {
+      const count = (used.get(`${file}#${name}`) ?? 0) + 1;
+      used.set(`${file}#${name}`, count);
+      const id = count === 1 ? `${file}#${name}` : `${file}#${name}~${count}`;
+      owners.set(node, id);
+      nodes.push({ id, file, name, kind, start: lineOf(node.getStart(source)), end: lineOf(node.end), hash: '' });
+      return id;
+    };
+    add(source, '(file)', 'file');
+    const isTestFile = TEST_FILE.test(file);
+
+    const inClass = (owner: ts.ClassLikeDeclaration | ts.InterfaceDeclaration, prefix: string): void => {
+      for (const member of owner.members) {
+        const name = ts.isConstructorDeclaration(member) ? 'constructor' : member.name?.getText(source);
+        if (!name) continue;
+        const callable = ts.isMethodDeclaration(member) || ts.isConstructorDeclaration(member) || ts.isAccessor(member) || ts.isMethodSignature(member)
+          || (ts.isPropertyDeclaration(member) && member.initializer !== undefined && (ts.isArrowFunction(member.initializer) || ts.isFunctionExpression(member.initializer)))
+          || (ts.isPropertySignature(member) && member.type !== undefined && ts.isFunctionTypeNode(member.type));
+        if (callable) add(member, `${prefix}.${name}`, 'method');
+      }
+    };
+    const visit = (node: ts.Node, group: string): void => {
+      if (ts.isFunctionDeclaration(node)) { add(node, node.name?.text ?? 'default', 'function'); return; }
+      if (ts.isClassDeclaration(node)) { const name = node.name?.text ?? 'default'; add(node, name, 'class'); inClass(node, name); return; }
+      if (ts.isInterfaceDeclaration(node)) { add(node, node.name.text, 'type'); inClass(node, node.name.text); return; }
+      if (ts.isTypeAliasDeclaration(node) || ts.isEnumDeclaration(node)) { add(node, node.name.text, 'type'); return; }
+      if (ts.isExportAssignment(node)) { add(node, 'default', 'value'); return; }
+      if (ts.isVariableStatement(node) && node.parent === source) {
+        for (const d of node.declarationList.declarations) {
+          const isFunction = d.initializer && (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer));
+          add(d, d.name.getText(source).replace(/\s+/g, ' '), isFunction ? 'function' : 'value');
+        }
+        return;
+      }
+      if (ts.isCallExpression(node) && isTestFile) {
+        const callee = rootName(node.expression);
+        const title = node.arguments[0];
+        if (title && ts.isStringLiteralLike(title) || title && ts.isTemplateExpression(title)) {
+          const name = group + (ts.isStringLiteralLike(title) ? title.text : title.getText(source).slice(1, -1));
+          if (TEST_CALLS.has(callee)) { add(node, name, 'test'); return; }
+          if (GROUP_CALLS.has(callee)) { ts.forEachChild(node, (c) => visit(c, `${name} > `)); return; }
+        }
+      }
+      ts.forEachChild(node, (c) => visit(c, group));
+    };
+    ts.forEachChild(source, (c) => visit(c, ''));
+  }
+
+  const ownerOf = (node: ts.Node | undefined): string | undefined => {
+    for (let n = node; n; n = n.parent) { const id = owners.get(n); if (id) return id; }
+    return undefined;
+  };
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+
+  // Second pass: hash each node's own code and record what it uses.
+  for (const { file, source } of sources) {
+    const fileId = owners.get(source)!;
+    const lineOf = (pos: number): number => source.getLineAndCharacterOfPosition(pos).line + 1;
+    const imports = new Map<string, string>();
+    const own = new Map<string, string[]>();
+    const declared = [...byId.values()].filter((n) => n.file === file);
+    for (const n of declared) { own.set(n.id, []); if (n.kind === 'test') link(n.id, fileId, n.start, true); }
+
+    const target = (specifier: ts.Expression | undefined): ts.SourceFile | undefined => {
+      const symbol = specifier && checker.getSymbolAtLocation(specifier);
+      return symbol?.declarations?.find(ts.isSourceFile);
+    };
+    const use = (symbol: ts.Symbol | undefined, from: string, line: number): void => {
+      if (!symbol) return;
+      const real = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+      for (const d of real.declarations ?? []) {
+        if (ts.isSourceFile(d)) continue;
+        const to = ownerOf(d);
+        if (to) link(from, to, line, true);
+      }
+    };
+
+    // A value worked out while the file loads can stop everything that loads it.
+    for (const s of source.statements) if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) {
+      const id = owners.get(d);
+      if (id && d.initializer && callsNow(d.initializer)) link(fileId, id, lineOf(d.getStart(source)), false);
+    }
+
+    const walk = (node: ts.Node, outer: string): void => {
+      if (node.kind >= ts.SyntaxKind.FirstJSDocNode && node.kind <= ts.SyntaxKind.LastJSDocNode) return;
+      if (ts.isImportDeclaration(node) || (ts.isExportDeclaration(node) && node.moduleSpecifier)) {
+        const imported = target(node.moduleSpecifier);
+        const to = imported && owners.get(imported);
+        if (to) link(fileId, to, lineOf(node.getStart(source)), true);
+        const from = node.moduleSpecifier!.getText(source).slice(1, -1);
+        if (ts.isImportDeclaration(node)) {
+          const clause = node.importClause;
+          if (clause?.name) imports.set(clause.name.text, `${from}#default`);
+          const named = clause?.namedBindings;
+          if (named && ts.isNamespaceImport(named)) imports.set(named.name.text, `${from}#*`);
+          if (named && ts.isNamedImports(named)) for (const e of named.elements) imports.set(e.name.text, `${from}#${(e.propertyName ?? e.name).text}`);
+        } else own.get(fileId)!.push(node.getText(source));
+        return;
+      }
+      const owner = owners.get(node) ?? outer;
+      if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+        const imported = target(node.arguments[0]);
+        const to = imported && owners.get(imported);
+        if (to) link(owner, to, lineOf(node.getStart(source)), true);
+      }
+      if (ts.isIdentifier(node) || ts.isPrivateIdentifier(node)) {
+        const text = node.text;
+        const line = lineOf(node.getStart(source));
+        own.get(owner)!.push(imports.get(text) ?? '', text);
+        if (ts.isShorthandPropertyAssignment(node.parent)) use(checker.getShorthandAssignmentValueSymbol(node.parent), owner, line);
+        use(checker.getSymbolAtLocation(node), owner, line);
+        return;
+      }
+      if (ts.isStringLiteralLike(node) && /^[^\s]{1,200}[\w-]\.(py|go|[cm]?[jt]sx?)$/.test(node.text)) mentions.push({ from: owner, text: node.text, line: lineOf(node.getStart(source)) });
+      const children = node.getChildren(source);
+      if (children.length === 0 && node.kind !== ts.SyntaxKind.SemicolonToken) own.get(owner)!.push(node.getText(source));
+      for (const c of children) walk(c, owner);
+      if (ts.isClassDeclaration(node)) overrides(node, owner);
+    };
+    /** A call through a base class or interface may land in this class, so the general member depends on this one. */
+    const overrides = (node: ts.ClassDeclaration, id: string): void => {
+      const parents = (node.heritageClauses ?? []).flatMap((h) => h.types.map((t) => checker.getTypeAtLocation(t)));
+      for (const member of node.members) {
+        const to = owners.get(member);
+        if (!to) continue;
+        const line = lineOf(member.getStart(source));
+        if (ts.isConstructorDeclaration(member)) { link(id, to, line, true); continue; }
+        for (const parent of parents) for (const d of parent.getProperty(member.name!.getText(source))?.declarations ?? []) {
+          const from = owners.get(d);
+          if (from) link(from, to, line, false);
+        }
+      }
+    };
+    // Imports first, whatever their position, because hashes depend on them.
+    for (const s of source.statements) if (ts.isImportDeclaration(s)) walk(s, fileId);
+    for (const s of source.statements) if (!ts.isImportDeclaration(s)) walk(s, fileId);
+    for (const [id, words] of own) byId.get(id)!.hash = createHash('sha1').update(words.join('\u0001')).digest('hex').slice(0, 16);
+  }
+  return { nodes, edges: [...edges.values()], warnings: [], mentions };
+}
+
+/** Whether evaluating this runs other code, leaving out functions that are only defined here. */
+function callsNow(node: ts.Node): boolean {
+  if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) return true;
+  return !ts.isFunctionLike(node) && !ts.isClassLike(node) && ts.forEachChild(node, callsNow) === true;
+}
+
+function rootName(node: ts.Expression): string {
+  let n: ts.Expression = node;
+  while (ts.isPropertyAccessExpression(n) || ts.isCallExpression(n) || ts.isTaggedTemplateExpression(n)) n = ts.isTaggedTemplateExpression(n) ? n.tag : n.expression;
+  return ts.isIdentifier(n) ? n.text : '';
+}

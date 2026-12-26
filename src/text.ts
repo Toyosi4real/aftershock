@@ -1,0 +1,29 @@
+import type { Node, Report } from './types.ts';
+
+export const many = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
+export const label = (n: Node): string => (n.kind === 'file' ? `${n.file} (when loaded)` : n.name);
+const place = (n: Node): string => `${n.file}:${n.start}`;
+
+/** The report as plain text, for terminals and agents. */
+export function describe(r: Report, limit = 25): string {
+  const out: string[] = [];
+  const node = (id: string): Node => r.nodes[id]!;
+  if (r.changes.length === 0) out.push(r.title + '.');
+  else {
+    const reached = r.hits.filter((h) => h.distance > 0 && node(h.id).kind !== 'test');
+    out.push(`${r.title}: ${many(r.changes.length, 'change')}, ${many(reached.length, 'other place')} could break, ${r.tests.length} of ${many(r.totalTests, 'test')} would notice.`);
+    out.push('', 'Changed');
+    for (const c of r.changes.slice(0, limit)) out.push(`  ${c.kind.padEnd(8)}${label(c.node)}  ${place(c.node)}`);
+    if (r.changes.length > limit) out.push(`  and ${r.changes.length - limit} more`);
+    if (reached.length) {
+      out.push('', 'Could break, nearest first');
+      for (const h of reached.slice(0, limit)) out.push(`  ${String(h.distance).padEnd(3)}${label(node(h.id))}  ${place(node(h.id))}${h.via ? `  uses ${label(node(h.via))}` : ''}${h.sure ? '' : '  (possible)'}`);
+      if (reached.length > limit) out.push(`  and ${reached.length - limit} more`);
+    }
+  }
+  if (r.unwatched.length) out.push('', 'No test reaches', ...r.unwatched.map((id) => `  ${label(node(id))}  ${place(node(id))}`));
+  if (r.commands.length) out.push('', 'Tests to run', ...r.commands.map((c) => `  ${c}`));
+  if (r.untraced.length) out.push('', 'Also changed, but cannot be traced. Run every test if these matter', ...r.untraced.slice(0, limit).map((f) => `  ${f}`));
+  if (r.warnings.length) out.push('', ...r.warnings.map((w) => `Warning: ${w}`));
+  return out.join('\n');
+}

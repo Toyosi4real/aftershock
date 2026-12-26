@@ -1,0 +1,45 @@
+#!/usr/bin/env node
+import { parseArgs } from 'node:util';
+import { findRoot } from './git.ts';
+import { pick, serveMcp } from './mcp.ts';
+import { Project } from './project.ts';
+import { createServer } from './server.ts';
+import { describe } from './text.ts';
+
+const HELP = `aftershock [command]
+
+  check              What your uncommitted changes could break, and the tests to run (default)
+  what-if <name>     What could break if a function, class, type or constant changed
+  open               Show the map in your browser
+  mcp                Answer coding agents over stdio
+
+Options
+  --repo <folder>    The project to read (default: this folder)
+  --base <ref>       Compare with a commit or branch (default: HEAD)
+  --json             Print the full report as JSON
+  --strict           Exit with 1 if changed code has no test
+  --port <number>    Port for "open" (default: 4242)`;
+
+async function main(): Promise<void> {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: { repo: { type: 'string', default: '.' }, base: { type: 'string', default: 'HEAD' }, port: { type: 'string', default: '4242' }, json: { type: 'boolean' }, strict: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } }
+  });
+  const [command = 'check', name] = positionals;
+  if (values.help) return console.log(HELP);
+  const project = new Project(await findRoot(values.repo));
+  if (command === 'mcp') return serveMcp(project);
+  if (command === 'open') {
+    const server = createServer(project);
+    server.on('error', (e: NodeJS.ErrnoException) => { console.error(e.code === 'EADDRINUSE' ? `Port ${values.port} is in use. Choose another with --port` : e.message); process.exit(2); });
+    server.listen(Number(values.port), '127.0.0.1', () => console.log(`Aftershock is reading ${project.root}\nOpen http://localhost:${values.port}`));
+    return;
+  }
+  if (command !== 'check' && command !== 'what-if') throw new Error(`Unknown command "${command}". Try --help`);
+  if (command === 'what-if' && !name) throw new Error('Say what would change, for example: aftershock what-if Store.update');
+  const report = command === 'check' ? await project.compare(values.base) : await project.whatIf([await pick(project, name!)]);
+  console.log(values.json ? JSON.stringify(report, null, 2) : describe(report));
+  if (values.strict && report.unwatched.length > 0) process.exitCode = 1;
+}
+
+main().catch((error: Error) => { console.error(error.message); process.exitCode = 2; });

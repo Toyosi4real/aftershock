@@ -1,0 +1,61 @@
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { z } from 'zod';
+import type { Project } from './project.ts';
+import { describe, label, many } from './text.ts';
+
+const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+
+/** The same answers as the command line, for coding agents. */
+export function createMcp(project: Project): McpServer {
+  const server = new McpServer({ name: 'aftershock', version: '0.1.0' });
+  const answer = async (make: () => Promise<string>): Promise<{ content: { type: 'text'; text: string }[]; isError?: boolean }> => {
+    try {
+      return { content: [{ type: 'text', text: await make() }] };
+    } catch (error) {
+      return { content: [{ type: 'text', text: (error as Error).message }], isError: true };
+    }
+  };
+
+  server.registerTool('check_changes', {
+    title: 'Check my changes',
+    description: 'After editing code, lists everything the uncommitted changes could break, changed code no test reaches, and the exact commands for the tests that matter. Reads TypeScript, JavaScript, Python and Go.',
+    inputSchema: { base: z.string().default('HEAD').describe('Commit or branch to compare the working folder with') },
+    annotations: readOnly
+  }, ({ base }) => answer(async () => describe(await project.compare(base))));
+
+  server.registerTool('what_if', {
+    title: 'What if this changed',
+    description: 'Before editing a function, method, class, type or constant, lists what depends on it, directly and indirectly, and which tests cover it.',
+    inputSchema: { name: z.string().min(1).describe('A name such as "Store.update", or a full id such as "src/store.ts#Store.update"') },
+    annotations: readOnly
+  }, ({ name }) => answer(async () => describe(await project.whatIf([await pick(project, name)]))));
+
+  server.registerTool('find_code', {
+    title: 'Find code by name',
+    description: 'Finds functions, methods, classes, types, constants and tests by part of their name, with file and line.',
+    inputSchema: { query: z.string().min(1), limit: z.number().int().min(1).max(50).default(15) },
+    annotations: readOnly
+  }, ({ query, limit }) => answer(async () => {
+    const found = (await project.graph()).search(query, limit);
+    return found.length ? found.map((n) => `${n.kind.padEnd(9)}${n.id}  line ${n.start}`).join('\n') : `Nothing is called "${query}"`;
+  }));
+  return server;
+}
+
+export async function serveMcp(project: Project): Promise<void> {
+  await createMcp(project).connect(new StdioServerTransport());
+}
+
+/** Turn what someone typed into one id, or explain which ones it could be. */
+export async function pick(project: Project, name: string): Promise<string> {
+  const graph = await project.graph();
+  if (graph.nodes.has(name)) return name;
+  const found = graph.search(name, 50);
+  const last = (s: string): string => s.slice(s.lastIndexOf('.') + 1).replace(/^#/, '');
+  const exact = found.filter((n) => n.name === name);
+  const close = exact.length ? exact : found.filter((n) => last(n.name) === name);
+  if (close.length === 1) return close[0]!.id;
+  if (close.length > 1) throw new Error(`"${name}" could be ${many(close.length, 'thing')}. Use one of these ids:\n${close.map((n) => `  ${n.id}`).join('\n')}`);
+  throw new Error(`Nothing is called "${name}"${found.length ? `. Close names:\n${found.slice(0, 8).map((n) => `  ${label(n)}  ${n.id}`).join('\n')}` : ''}`);
+}

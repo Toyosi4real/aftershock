@@ -1,0 +1,37 @@
+{
+  "name": "aftershock",
+  "version": "0.1.0",
+  "description": "See what a code change could break, and which tests would tell you.",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "aftershock": "src/cli.ts"
+  },
+  "scripts": {
+    "start": "vite build web --logLevel warn && node src/cli.ts open",
+    "build": "vite build web",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-timeout=60000 'test/*.test.ts'",
+    "check": "npm run typecheck && npm test && npm run build"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "typescript": "^6.0.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@fontsource-variable/archivo": "^6.0.0",
+    "@fontsource-variable/sometype-mono": "^6.0.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vite": "^8.4.6"
+  }
+}

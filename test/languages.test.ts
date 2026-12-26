@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { names, reached, repo } from './helpers.ts';
+
+test('TypeScript: follows calls through re-exports, renames, namespaces, methods and interfaces', async (t) => {
+  const { project } = await repo(t, {
+    'src/price.ts': 'export const RATE = 0.2;\nexport function tax(n: number) { return n * RATE; }\nexport default function gross(n: number) { return n + tax(n); }\n',
+    'src/index.ts': "export { tax as vat } from './price.ts';\nexport * as money from './price.ts';\n",
+    'src/store.ts': "import type { Saver } from './saver.ts';\nimport { vat } from './index.ts';\nexport class Shop {\n  #saver: Saver;\n  constructor(s: Saver) { this.#saver = s; }\n  sell(n: number) { this.#saver.save(vat(n)); return this; }\n  close = () => this.#total();\n  #total() { return 1; }\n}\n",
+    'src/saver.ts': 'export interface Saver { save(n: number): void }\nexport class DiskSaver implements Saver { save(n: number) { write(n); } }\nfunction write(n: number) { return n; }\n',
+    'src/page.tsx': "import { money } from './index.ts';\nexport function Price(p: { n: number }) { return <b>{money.default(p.n)}</b>; }\nexport const Page = () => <Price n={2} />;\n",
+    'test/shop.test.ts': "import { describe, it } from 'node:test';\nimport { Shop } from '../src/store.ts';\nconst make = () => new Shop({ save() {} });\ndescribe('shop', () => { it('sells', () => { [make()].map((s) => s.sell(1)); }); it('closes', () => { make().close(); }); });\n"
+  });
+  assert.deepEqual(reached(await project.whatIf(['src/price.ts#RATE'])), { RATE: '0', tax: '1', gross: '2', 'Shop.sell': '2', Price: '3', 'shop > sells': '3', Page: '4' });
+  const write = await project.whatIf(['src/saver.ts#write']);
+  assert.equal(reached(write)['DiskSaver.save'], '1');
+  assert.equal(reached(write)['Saver.save'], '2?', 'a call through the interface may land in the class');
+  assert.deepEqual(names(write, write.tests), ['shop > sells']);
+  const total = await project.whatIf(['src/store.ts#Shop.#total']);
+  assert.deepEqual(names(total, total.tests), ['shop > closes']);
+});
+
+test('Python: follows imports, inheritance, attributes, return types and pytest fixtures', async (t) => {
+  const { project } = await repo(t, {
+    'lib/pyproject.toml': '',
+    'lib/src/shop/__init__.py': 'from .core import Shop\n',
+    'lib/src/shop/tax.py': 'RATE = 0.2\ndef tax(n):\n    return n * RATE\n',
+    'lib/src/shop/core.py': 'from . import tax as t\nfrom .store import Store, open_store\n\nclass Base:\n    def __init__(self):\n        self.store = Store()\n    def total(self, n):\n        return n + t.tax(n)\n\nclass Shop(Base):\n    def sell(self, n):\n        self.store.save(self.total(n))\n    def __exit__(self, *a):\n        open_store().close()\n',
+    'lib/src/shop/store.py': 'class Store:\n    def save(self, n):\n        pass\n    def close(self):\n        pass\n\ndef open_store() -> "Store":\n    return Store()\n',
+    'lib/tests/conftest.py': 'import pytest\nfrom shop import Shop\n\n@pytest.fixture\ndef shop() -> Shop:\n    return Shop()\n',
+    'lib/tests/test_shop.py': 'from shop.tax import tax\n\ndef test_sell(shop):\n    shop.sell(1)\n\nclass TestTax:\n    def test_tax(self):\n        assert tax(1) == 0.2\n'
+  });
+  const rate = await project.whatIf(['lib/src/shop/tax.py#RATE']);
+  assert.deepEqual(reached(rate), { RATE: '0', tax: '1', 'Base.total': '2', 'TestTax.test_tax': '2', 'Shop.sell': '3', test_sell: '4' });
+  assert.deepEqual(rate.commands, ['(cd lib && python3 -m pytest tests/test_shop.py::TestTax::test_tax tests/test_shop.py::test_sell)']);
+  assert.deepEqual(names(rate, (await project.whatIf(['lib/src/shop/store.py#Store.save'])).tests), ['test_sell']);
+  assert.equal(reached(await project.whatIf(['lib/src/shop/store.py#Store.close']))['Shop.__exit__'], '1');
+});
+
+test('Go: follows packages, methods, generics, interfaces and init', async (t) => {
+  const { project } = await repo(t, {
+    'svc/go.mod': 'module example.com/svc\n\ngo 1.22\n',
+    'svc/money/money.go': 'package money\n\nimport "strings"\n\nconst Rate = 2\n\nfunc Tax(n int) int { return n * Rate }\n\nfunc Map[T any](in []T, f func(T) T) []T { for i := range in { in[i] = f(in[i]) }; return in }\n\nfunc Loud(s string) string { return strings.ToUpper(s) }\n',
+    'svc/shop/shop.go': 'package shop\n\nimport "example.com/svc/money"\n\ntype Saver interface{ Save(n int) error }\n\ntype Shop struct{ Out Saver }\n\nfunc (s *Shop) Sell(n int) error { return s.Out.Save(money.Tax(n)) }\n\nfunc All(in []int) []int { return money.Map(in, money.Tax) }\n',
+    'svc/shop/disk.go': 'package shop\n\nvar names = map[string]int{}\n\nfunc init() { fill() }\n\nfunc fill() { names["a"] = 1 }\n\ntype Disk struct{}\n\nfunc (Disk) Save(n int) error { return nil }\n',
+    'svc/shop/shop_test.go': 'package shop\n\nimport "testing"\n\nfunc TestSell(t *testing.T) { s := &Shop{Out: Disk{}}; _ = s.Sell(1) }\n\nfunc TestAll(t *testing.T) { All(nil) }\n'
+  });
+  assert.deepEqual(project ? (await project.facts()).warnings : [], []);
+  const rate = await project.whatIf(['svc/money/money.go#Rate']);
+  assert.deepEqual(reached(rate), { Rate: '0', Tax: '1', All: '2', 'Shop.Sell': '2', TestAll: '3', TestSell: '3' });
+  assert.deepEqual(rate.commands, ["(cd svc && go test ./shop -run '^(TestAll|TestSell)$')"]);
+  assert.deepEqual(names(rate, (await project.whatIf(['svc/money/money.go#Map'])).tests), ['TestAll']);
+  const save = reached(await project.whatIf(['svc/shop/disk.go#Disk.Save']));
+  assert.equal(save['Saver.Save'], '1?');
+  assert.equal(save.TestSell, '3?');
+  assert.deepEqual((await project.whatIf(['svc/shop/disk.go#fill'])).tests.length, 2, 'init runs before every test in the package');
+});
+
+test('a file with a mistake becomes a warning, and the rest is still read', async (t) => {
+  const { project } = await repo(t, { 'a.py': 'def broken(:\n', 'b.py': 'def fine():\n    pass\n', 'c.go': 'package c\nfunc (\n', 'd.ts': 'export function half( {\n' });
+  const facts = await project.facts();
+  assert.ok(facts.nodes.some((n) => n.id === 'b.py#fine'));
+  assert.equal(facts.warnings.length, 2);
+  assert.match(facts.warnings.join(), /a\.py could not be read.*c\.go could not be read/s);
+});
+
+test('finds code loaded by name: pytest hooks, module names and scripts in another language', async (t) => {
+  const { project } = await repo(t, {
+    'plug/plugin.py': 'def helper():\n    pass\n\ndef pytest_configure(config):\n    helper()\n',
+    'plug/__init__.py': '',
+    'test_plug.py': 'def test_loads(pytester):\n    pytester.runpytest("-p", "plug.plugin")\n',
+    'tools/run.py': 'def work():\n    pass\n\nif __name__ == "__main__":\n    work()\n',
+    'app.test.ts': "import { spawnSync } from 'node:child_process';\nimport { test } from 'node:test';\nconst SCRIPT = 'tools/run.py';\ntest('runs', () => { spawnSync('python3', [SCRIPT]); });\n"
+  });
+  const helper = await project.whatIf(['plug/plugin.py#helper']);
+  assert.equal(reached(helper).test_loads, '3?');
+  assert.equal(reached(await project.whatIf(['tools/run.py#work'])).runs, '3?');
+});
+
+test('a value worked out while a file loads can stop everything that loads it', async (t) => {
+  const { project } = await repo(t, {
+    'a.ts': 'export function size() { return 1; }\nconst later = () => size();\n', 'b.ts': "import { size } from './a.ts';\nconst n = size();\nexport const free = 1;\n",
+    'b.test.ts': "import { test } from 'node:test';\nimport { free } from './b.ts';\ntest('loads b', () => { free; });\n",
+    'm.py': 'def size():\n    return 1\n', 'test_m.py': 'import m\n\nLIMIT = m.size()\n\ndef test_plain():\n    pass\n',
+    'go.mod': 'module x\n', 'g.go': 'package x\n\nfunc size() int { return 1 }\n\nvar n = size()\n', 'g_test.go': 'package x\n\nimport "testing"\n\nfunc TestPlain(t *testing.T) {}\n'
+  });
+  const seen = async (id: string) => { const r = await project.whatIf([id]); return names(r, r.tests); };
+  assert.deepEqual(await seen('a.ts#size'), ['loads b']);
+  assert.deepEqual(await seen('a.ts#later'), []);
+  assert.deepEqual(await seen('m.py#size'), ['test_plain']);
+  assert.deepEqual(await seen('g.go#size'), ['TestPlain']);
+});

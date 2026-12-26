@@ -1,0 +1,131 @@
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import type { Report } from '../../src/types.ts';
+import { label } from '../../src/text.ts';
+import { LAST, layOut, route, type Layout, type Spot } from './layout.ts';
+
+interface View { x: number; y: number; scale: number }
+
+/** The map: changes at the centre, everything that depends on them on rings around it. */
+export function Quake({ report, selected, pointed, onPoint, onSelect }: { report: Report; selected: string | null; pointed: string | null; onPoint(id: string | null): void; onSelect(id: string | null): void }) {
+  const layout = useMemo(() => layOut(report), [report]);
+  const box = useRef<SVGSVGElement>(null);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const [moved, setMoved] = useState<View | null>(null);
+  const drag = useRef<{ x: number; y: number; view: View; far: boolean } | null>(null);
+  useEffect(() => {
+    const watcher = new ResizeObserver(([e]) => setSize({ width: e!.contentRect.width, height: e!.contentRect.height }));
+    watcher.observe(box.current!);
+    return () => watcher.disconnect();
+  }, []);
+  useEffect(() => setMoved(null), [report]);
+
+  const labels = size.width > 700;
+  const fit = Math.min(1.35, size.width / ((layout.radius + (labels ? 150 : 10)) * 2), size.height / ((layout.radius + 14) * 2)) || 0.01;
+  const view = moved ?? { x: size.width / 2, y: size.height / 2, scale: fit };
+  const zoom = (by: number, cx = size.width / 2, cy = size.height / 2): void => setMoved((old) => {
+    const v = old ?? view;
+    const scale = Math.min(4, Math.max(fit * 0.6, v.scale * by));
+    return { scale, x: cx - ((cx - v.x) * scale) / v.scale, y: cy - ((cy - v.y) * scale) / v.scale };
+  });
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  useEffect(() => {
+    const el = box.current!;
+    const wheel = (e: WheelEvent): void => {
+      e.preventDefault();
+      const r = el.getBoundingClientRect();
+      zoomRef.current(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0016)), e.clientX - r.left, e.clientY - r.top);
+    };
+    el.addEventListener('wheel', wheel, { passive: false });
+    return () => el.removeEventListener('wheel', wheel);
+  }, []);
+
+  const focus = pointed ?? selected;
+  const chain = useMemo(() => new Set(focus ? route(report, focus).map((h) => h.id) : []), [report, focus]);
+  const at = useMemo(() => new Map(layout.spots.map((s) => [s.hit.id, s])), [layout]);
+  const named = useMemo(() => roomForNames(layout, view, labels ? size.width : 0), [layout, labels, view.scale, view.x, size.width]);
+
+  const down = (e: PointerEvent): void => { drag.current = { x: e.clientX, y: e.clientY, view, far: false }; };
+  const move = (e: PointerEvent): void => {
+    const d = drag.current;
+    if (!d) return;
+    const [dx, dy] = [e.clientX - d.x, e.clientY - d.y];
+    if (!d.far && Math.hypot(dx, dy) < 4) return;
+    if (!d.far) box.current!.setPointerCapture(e.pointerId);
+    d.far = true;
+    setMoved({ ...d.view, x: d.view.x + dx, y: d.view.y + dy });
+  };
+  const up = (): void => { const far = drag.current?.far; drag.current = null; if (!far && pointed === null) onSelect(null); };
+
+  return (
+    <div className={`quake ${focus ? 'focused' : ''}`}>
+      <svg ref={box} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = null; }} role="group" aria-label="Map of what the change could reach">
+        <g transform={`translate(${view.x} ${view.y}) scale(${view.scale})`}>
+          <g key={report.changes.map((c) => c.id).join()}>
+            {[...layout.zones].reverse().map((z) => <path key={z.distance} d={z.path} className="zone" style={{ fill: `var(--heat-${z.distance})` }} />)}
+            {layout.zones.filter((z) => z.distance > 0).map((z) => <path key={z.distance} d={z.path} className="ring" />)}
+            {layout.spots.map((s) => {
+              const from = s.hit.via ? at.get(s.hit.via) : undefined;
+              return from && <path key={s.hit.id} d={curve(from, s)} className={`route ${s.hit.sure ? '' : 'maybe'} ${chain.has(s.hit.id) ? 'lit' : ''}`} />;
+            })}
+            {labels && layout.sectors.map((s) => <text key={s.file} x={s.x} y={s.y} className="file" textAnchor={s.left ? 'end' : 'start'} style={{ fontSize: 13 / Math.min(1, view.scale) }}>{short(s.file)}</text>)}
+            {layout.spots.map((s) => (
+              <g key={s.hit.id} transform={`translate(${s.x} ${s.y})`} role="button" tabIndex={0} aria-label={`${label(s.node)}, ${s.hit.distance === 0 ? 'changed' : `${s.hit.distance} steps away`}`}
+                className={`spot ${s.node.kind} ${s.hit.distance === 0 ? 'epicentre' : ''} ${chain.has(s.hit.id) ? 'lit' : ''} ${selected === s.hit.id ? 'on' : ''}`}
+                onPointerEnter={() => onPoint(s.hit.id)} onPointerLeave={() => onPoint(null)} onFocus={() => onPoint(s.hit.id)} onBlur={() => onPoint(null)}
+                onClick={() => { if (!drag.current?.far) onSelect(s.hit.id); }} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(s.hit.id); } }}>
+                <circle r="17" className="touch" />
+                <Mark spot={s} alone={report.changes.length === 1} />
+                {(named.has(s.hit.id) || chain.has(s.hit.id)) && <text className="name" x={s.x < -1 ? -13 : 13} y="4.500" textAnchor={s.x < -1 ? 'end' : 'start'} style={{ fontSize: 13 / Math.min(1.1, view.scale) }}>{clip(s.node.kind === 'file' ? s.node.file.split('/').at(-1)! : s.node.name)}</text>}
+              </g>
+            ))}
+          </g>
+        </g>
+      </svg>
+      <div className="legend">
+        <span className="scale" aria-hidden="true">{[0, 1, 2, 3, 4, 5, LAST].map((d) => <i key={d} style={{ background: `var(--heat-${d})` }} />)}</span><span>Near to far</span>
+        <span><svg viewBox="-8 -8 16 16"><circle r="5" className="dot" /></svg>Code</span>
+        <span><svg viewBox="-8 -8 16 16"><path d={TRIANGLE} className="dot" /></svg>Test</span>
+        <span><svg viewBox="-8 -8 16 16"><rect x="-4" y="-4" width="8" height="8" className="dot" /></svg>File loading</span>
+      </div>
+      <div className="zoom"><button onClick={() => zoom(1.35)} aria-label="Zoom in">+</button><button onClick={() => zoom(1 / 1.35)} aria-label="Zoom out">−</button><button onClick={() => setMoved(null)} disabled={!moved}>Fit</button></div>
+    </div>
+  );
+}
+
+const TRIANGLE = 'M0 -6.800L6.400 4.600H-6.400Z';
+
+function Mark({ spot, alone }: { spot: Spot; alone: boolean }) {
+  if (spot.hit.distance === 0) return <>{alone && <circle r="14" className="wave" />}<circle r="9" className="core" /></>;
+  if (spot.node.kind === 'test') return <path d={TRIANGLE} className="dot" />;
+  if (spot.node.kind === 'file') return <rect x="-4" y="-4" width="8" height="8" className="dot" />;
+  return <circle r="5" className="dot" />;
+}
+
+const short = (file: string): string => file.split('/').slice(-2).join('/');
+const clip = (name: string): string => (name.length > 34 ? `${name.slice(0, 32)}…` : name);
+
+function curve(a: Spot, b: Spot): string {
+  const pull = 0.72;
+  return `M${a.x} ${a.y}Q${((a.x + b.x) / 2) * pull} ${((a.y + b.y) / 2) * pull} ${b.x} ${b.y}`;
+}
+
+/** Show as many names as fit without touching each other, nearest first. */
+function roomForNames({ spots, sectors }: Layout, { scale, x: left }: View, room: number): Set<string> {
+  const taken: [number, number, number, number][] = spots.map((s) => [s.x * scale - 6, s.y * scale - 6, s.x * scale + 6, s.y * scale + 6]);
+  for (const s of sectors) {
+    const wide = short(s.file).length * 7.2;
+    taken.push([s.x * scale - (s.left ? wide : 0), s.y * scale - 9, s.x * scale + (s.left ? 0 : wide), s.y * scale + 9]);
+  }
+  const shown = new Set<string>();
+  for (const s of spots) {
+    const width = Math.min(33, s.node.name.length) * 7.2 + 4;
+    const x = s.x * scale + (s.x < -1 ? -13 * scale - width : 13 * scale);
+    const y = s.y * scale;
+    const me: [number, number, number, number] = [x, y - 9, x + width, y + 9];
+    if (x + left < 0 || x + width + left > room || taken.some((t) => me[0] < t[2] && me[2] > t[0] && me[1] < t[3] && me[3] > t[1])) continue;
+    taken.push(me);
+    shown.add(s.hit.id);
+  }
+  return shown;
+}

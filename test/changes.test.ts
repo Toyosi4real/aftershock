@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs/promises';
+import http from 'node:http';
+import path from 'node:path';
+import { test } from 'node:test';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { createServer } from '../src/server.ts';
+import { git, names, reached, repo } from './helpers.ts';
+
+const CLI = path.resolve(import.meta.dirname, '../src/cli.ts');
+const SMALL = {
+  'a.ts': "import { b } from './b.ts';\n/** Doc. */\nexport function a() { return b() + 1; }\nexport function lonely() { return 0; }\n",
+  'b.ts': 'export function b() { return 1; }\nexport function old() { return 2; }\n',
+  'c.ts': "import { old } from './b.ts';\nexport const c = () => old();\n",
+  'a.test.ts': "import { test } from 'node:test';\nimport { a } from './a.ts';\ntest('a works', () => { a(); });\ntest('nothing', () => {});\n",
+  'style.css': 'a{}', 'README.md': 'hi'
+};
+
+test('comments, layout and moved lines are not changes', async (t) => {
+  const { project, write } = await repo(t, SMALL);
+  await write({ 'a.ts': "\n\n// New comment\nimport { b } from './b.ts';\nexport function lonely() {\n  return 0\n}\n/** Other words. */\nexport function a() {\n  return b() + 1; // why\n}\n" });
+  const r = await project.compare();
+  assert.deepEqual(r.changes, []);
+  assert.deepEqual(r.commands, []);
+});
+
+test('finds edits, additions and removals, with what still depends on removed code', async (t) => {
+  const { project, write } = await repo(t, SMALL);
+  await write({ 'b.ts': 'export function b() { return 9; }\nexport function fresh() { return 3; }\n', 'style.css': 'b{}', 'README.md': 'x' });
+  const r = await project.compare();
+  assert.deepEqual(r.changes.map((c) => `${c.kind} ${c.node.name}`), ['edited b', 'added fresh', 'removed old']);
+  assert.deepEqual(reached(r), { b: '0', fresh: '0', old: '0', a: '1', c: '1', 'a works': '2' });
+  assert.deepEqual(names(r, r.unwatched), ['fresh']);
+  assert.deepEqual(r.commands, ['node --test a.test.ts']);
+  assert.deepEqual(r.untraced, ['style.css']);
+});
+
+test('pointing an import somewhere else is a change, even when the function reads the same', async (t) => {
+  const { project, write } = await repo(t, { ...SMALL, 'b2.ts': 'export function b() { return 5; }\n' });
+  await write({ 'a.ts': SMALL['a.ts'].replace('./b.ts', './b2.ts') });
+  assert.deepEqual((await project.compare()).changes.map((c) => c.node.name), ['a']);
+});
+
+test('compares with any commit, sees new files, and never touches the working folder', async (t) => {
+  const { root, project, write } = await repo(t, SMALL);
+  await write({ 'a.ts': SMALL['a.ts'].replace('+ 1', '+ 2') });
+  git(root, 'commit', '-qam', 'second');
+  await write({ 'new.py': 'def hello():\n    pass\n' });
+  const before = git(root, 'status', '--porcelain');
+  assert.deepEqual((await project.compare('HEAD')).changes.map((c) => c.id), ['new.py#hello']);
+  assert.deepEqual((await project.compare('HEAD~1')).changes.map((c) => c.id).sort(), ['a.ts#a', 'new.py#hello']);
+  assert.equal(git(root, 'status', '--porcelain'), before);
+  await assert.rejects(project.compare('--output=x'), /does not know/);
+});
+
+test('works before the first commit', async (t) => {
+  const { root, project } = await repo(t, SMALL);
+  git(root, 'update-ref', '-d', 'HEAD');
+  const r = await project.compare();
+  assert.ok(r.changes.length > 5 && r.changes.every((c) => c.kind === 'added'));
+});
+
+test('search puts exact names first, and shows where a mistake would travel furthest', async (t) => {
+  const { project } = await repo(t, { 'm.ts': 'export class Box { #open() { return 1; } reopen() { return this.#open(); } openAll() { return this.reopen(); } }\nexport const spare = 1;\n' });
+  const graph = await project.graph();
+  assert.deepEqual(graph.search('open').map((n) => n.name), ['Box.#open', 'Box.openAll', 'Box.reopen']);
+  assert.deepEqual(graph.search(''), []);
+  assert.deepEqual(graph.faults(1).map((f) => [f.node.name, f.reach, f.tests]), [['Box.#open', 3, 0]]);
+});
+
+test('the command line answers, and --strict fails when changed code has no test', async (t) => {
+  const { root, write } = await repo(t, SMALL);
+  const run = (...args: string[]) => spawnSync(process.execPath, [CLI, '--repo', root, ...args], { encoding: 'utf8' });
+  assert.match(run('what-if', 'b').stdout, /1 change, 1 other place could break, 1 of 2 tests would notice/);
+  const lost = run('what-if', 'nope');
+  assert.equal(lost.status, 2);
+  assert.match(lost.stderr, /Nothing is called "nope"/);
+  await write({ 'a.ts': SMALL['a.ts'].replace('return 0', 'return 7') });
+  const strict = run('--strict');
+  assert.equal(strict.status, 1);
+  assert.match(strict.stdout, /No test reaches\n {2}lonely/);
+});
+
+test('coding agents get the same answers over MCP', async (t) => {
+  const { root, write } = await repo(t, SMALL);
+  const client = new Client({ name: 'test', version: '1' });
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [CLI, 'mcp', '--repo', root] }));
+  t.after(() => client.close());
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const r = await client.callTool({ name, arguments: args });
+    return { text: (r.content as { text: string }[])[0]!.text, failed: r.isError === true };
+  };
+  assert.deepEqual((await client.listTools()).tools.map((x) => x.name).sort(), ['check_changes', 'find_code', 'what_if']);
+  assert.match((await call('check_changes', {})).text, /Nothing that can break has changed/);
+  await write({ 'b.ts': SMALL['b.ts'].replace('return 1', 'return 4') });
+  assert.match((await call('check_changes', {})).text, /edited {2}b .*node --test a\.test\.ts/s);
+  assert.match((await call('find_code', { query: 'lone' })).text, /a\.ts#lonely {2}line 4/);
+  assert.equal((await call('what_if', { name: 'missing' })).failed, true);
+});
+
+test('the server only answers this computer and only shows code it has read', async (t) => {
+  const { root, project } = await repo(t, SMALL);
+  await fs.writeFile(path.join(root, '.env'), 'SECRET=1');
+  const server = createServer(project);
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  t.after(() => server.close());
+  const { port } = server.address() as { port: number };
+  const get = (url: string, host = `localhost:${port}`) => new Promise<string>((done, fail) => {
+    http.get({ host: '127.0.0.1', port, path: url, headers: { host }, agent: false }, (r) => {
+      let body = '';
+      r.setEncoding('utf8').on('data', (d: string) => { body += d; }).on('end', () => done(`${body}\n${r.statusCode}`));
+    }).on('error', fail);
+  });
+  assert.match(await get('/api/code?id=b.ts%23b'), /return 1.*\n200$/s);
+  assert.match(await get('/api/info', 'evil.example'), /403$/);
+  for (const url of ['/api/code?id=.env', '/../../src/cli.ts', '/..%2f..%2fpackage.json', '/api/constructor']) assert.match(await get(url), /40[04]$/, url);
+  assert.match(await get('/api/changes?base=nope'), /does not know \\"nope\\".*400$/s);
+});

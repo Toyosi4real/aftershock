@@ -1,0 +1,426 @@
+"""Reads Python files with the standard `ast` module and prints nodes and edges as JSON.
+
+Input on stdin: {"root": "/path", "files": ["a.py", ...]}. The code is parsed, never run.
+"""
+import ast
+import hashlib
+import json
+import os
+import re
+import sys
+
+FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
+TEST_FILE = re.compile(r"(^|/)(test_[^/]*|[^/]*_test)\.py$")
+MAX_GUESSES = 3
+
+
+class Module:
+    def __init__(self, file, tree):
+        self.file, self.tree = file, tree
+        self.scope = {}  # name -> ("node", id) or ("class", id) or ("import", module, name or None)
+        self.origins = {}  # local name -> where it was imported from, for hashing
+
+
+class Reader:
+    def __init__(self, root, files):
+        self.nodes, self.edges, self.warnings = {}, {}, []
+        self.modules, self.names = {}, {}
+        self.classes = {}  # id -> {"methods": {}, "bases": [], "module": Module, "attrs": {}}
+        self.methods = {}  # method name -> [ids]
+        self.returns = {}  # function id -> (Module, annotation)
+        self.fixtures = {}  # file -> {name: id}
+        self.mentions = []  # text that may be the path of a file
+        self.todo = []  # (Module, owner id, class id or None, ast nodes)
+        for file in files:
+            try:
+                with open(os.path.join(root, file), "rb") as f:
+                    self.modules[file] = Module(file, ast.parse(f.read(), file))
+            except (SyntaxError, ValueError, OSError, RecursionError) as e:
+                self.warnings.append("%s could not be read: %s" % (file, e))
+        for file in self.modules:
+            parts = file[:-3].split("/")
+            if parts[-1] == "__init__":
+                parts.pop()
+            for i in range(len(parts)):
+                self.names.setdefault(".".join(parts[i:]), []).append(file)
+        for module in self.modules.values():
+            self.declare(module)
+        for module in self.modules.values():
+            for cls in [c for c in self.classes.values() if c["module"] is module]:
+                self.find_attrs(cls)
+        for module, owner, cls, body in self.todo:
+            Uses(self, module, owner, cls).run(body)
+
+    def add(self, module, node, name, kind, own):
+        ident = "%s#%s" % (module.file, name)
+        n = 2
+        while ident in self.nodes:
+            ident, n = "%s#%s~%d" % (module.file, name, n), n + 1
+        first = min([getattr(node, "lineno", 1)] + [d.lineno for d in getattr(node, "decorator_list", [])])
+        last = getattr(node, "end_lineno", None) or max([1] + [getattr(s, "end_lineno", 1) for s in getattr(node, "body", [])])
+        self.nodes[ident] = {"id": ident, "file": module.file, "name": name, "kind": kind, "start": first, "end": last, "hash": self.digest(module, own)}
+        return ident
+
+    def digest(self, module, own):
+        text = []
+        for part in own:
+            text.append(ast.dump(strip_doc(part)))
+            text.extend(sorted({module.origins[n.id] for n in ast.walk(part) if isinstance(n, ast.Name) and n.id in module.origins}))
+        return hashlib.sha1("\n".join(text).encode()).hexdigest()[:16]
+
+    def link(self, source, target, line, sure=True):
+        if source != target:
+            old = self.edges.get((source, target))
+            if old is None or (sure and not old["sure"]):
+                self.edges[(source, target)] = {"from": source, "to": target, "line": line, "sure": sure}
+
+    def find_module(self, name, near):
+        """The file a dotted name means. Projects keep sources in different folders, so match by ending and prefer the closest."""
+        found = self.names.get(name, [])
+        return max(found, key=lambda f: (len(os.path.commonprefix([f, near])), -len(f))) if found else None
+
+    def declare(self, module):
+        file = module.file
+        for node in ast.walk(module.tree):
+            if isinstance(node, ast.Import):
+                for a in node.names:
+                    module.scope.setdefault(a.asname or a.name.split(".")[0], ("import", a.name if a.asname else a.name.split(".")[0], None))
+                    module.origins[a.asname or a.name.split(".")[0]] = a.name
+            elif isinstance(node, ast.ImportFrom):
+                base = node.module or ""
+                if node.level:
+                    folder = file.split("/")[:-1]
+                    folder = folder[: len(folder) - node.level + 1]
+                    base = ".".join(folder + ([base] if base else []))
+                for a in node.names:
+                    if a.name == "*":
+                        other = self.find_module(base, file)
+                        if other:
+                            module.scope.setdefault("*" + other, ("star", other, None))
+                    else:
+                        module.scope.setdefault(a.asname or a.name, ("import", base, a.name))
+                        module.origins[a.asname or a.name] = "%s.%s" % (base, a.name)
+        is_test = bool(TEST_FILE.search(file))
+        rest, pending = [], []
+        for node in flatten(module.tree.body):
+            if isinstance(node, FUNCS):
+                test = is_test and node.name.startswith("test")
+                ident = self.add(module, node, node.name, "test" if test else "function", [node])
+                module.scope[node.name] = ("node", ident)
+                self.returns[ident] = (module, node.returns)
+                if any(is_fixture(d) for d in node.decorator_list):
+                    self.fixtures.setdefault(file, {})[node.name] = ident
+                pending.append((ident, None, [node]))
+            elif isinstance(node, ast.ClassDef):
+                members = [m for m in node.body if isinstance(m, FUNCS)]
+                shell = ast.ClassDef(name=node.name, bases=node.bases, keywords=node.keywords, decorator_list=node.decorator_list, type_params=[],
+                                     body=[m for m in node.body if not isinstance(m, FUNCS)])
+                ident = self.add(module, node, node.name, "class", [shell])
+                info = self.classes[ident] = {"methods": {}, "bases": node.bases, "module": module, "attrs": {}, "members": members, "id": ident}
+                module.scope[node.name] = ("class", ident)
+                pending.append((ident, ident, [shell]))
+                for m in members:
+                    test = is_test and m.name.startswith("test") and (node.name.startswith("Test") or any("TestCase" in ast.dump(b) for b in node.bases))
+                    mid = self.add(module, m, "%s.%s" % (node.name, m.name), "test" if test else "method", [m])
+                    info["methods"].setdefault(m.name, mid)
+                    self.methods.setdefault(m.name, []).append(mid)
+                    self.returns[mid] = (module, m.returns)
+                    if any(is_fixture(d) for d in m.decorator_list):
+                        self.fixtures.setdefault(file, {})[m.name] = mid
+                    pending.append((mid, ident, [m]))
+                    if m.name in ("__init__", "__new__", "__post_init__", "setUp", "setup_method", "__enter__"):
+                        self.link(ident, mid, m.lineno)
+                    if test:
+                        self.link(mid, ident, m.lineno)
+            elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                names = [n.id for t in targets for n in ast.walk(t) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)]
+                if names:
+                    ident = self.add(module, node, ", ".join(names), "value", [node])
+                    for n in names:
+                        module.scope[n] = ("node", ident)
+                    self.returns[ident] = (module, node.value if isinstance(node.value, ast.Call) else getattr(node, "annotation", None))
+                    pending.append((ident, None, [node]))
+                else:
+                    rest.append(node)
+            elif not isinstance(node, (ast.Import, ast.ImportFrom)):
+                rest.append(node)
+        whole = self.add(module, module.tree, "(file)", "file", rest)
+        module.whole = whole
+        self.nodes[whole]["start"] = 1
+        pending.append((whole, None, rest))
+        for ident, _, _ in pending:
+            if self.nodes[ident]["kind"] == "test":
+                self.link(ident, whole, self.nodes[ident]["start"])
+        # pytest finds its hooks and fixtures by loading the file, so nothing in the code names them.
+        for ident, _, body in pending:
+            first = body[0] if body else None
+            # A value worked out while the file loads can stop everything that loads it.
+            if isinstance(first, (ast.Assign, ast.AnnAssign)) and ident != whole and any(isinstance(n, ast.Call) for n in ast.walk(first)):
+                self.link(whole, ident, first.lineno, False)
+            if isinstance(first, FUNCS) and (first.name.startswith("pytest_") or any(is_fixture(d) for d in first.decorator_list)):
+                self.link(whole, ident, first.lineno, False)
+        self.todo.extend((module, i, c, b) for i, c, b in pending)
+
+    def find_attrs(self, cls):
+        """`self.x = Thing()` anywhere in a class tells us what `self.x` is."""
+        for m in cls["members"]:
+            uses = Uses(self, cls["module"], None, cls["id"])
+            uses.arguments(m)
+            for n in ast.walk(m):
+                if isinstance(n, (ast.Assign, ast.AnnAssign)):
+                    for t in n.targets if isinstance(n, ast.Assign) else [n.target]:
+                        if isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) and t.value.id == "self":
+                            what = uses.annotation(n.annotation) if isinstance(n, ast.AnnAssign) else uses.resolve(n.value)
+                            if what and what[0] == "instance":
+                                cls["attrs"].setdefault(t.attr, what)
+
+    def member(self, class_id, name, seen=()):
+        cls = self.classes.get(class_id)
+        if not cls or class_id in seen:
+            return None
+        if name in cls["methods"]:
+            return ("node", cls["methods"][name])
+        if name in cls["attrs"]:
+            return cls["attrs"][name]
+        for base in cls["bases"]:
+            what = Uses(self, cls["module"], None, None).resolve(base)
+            if what and what[0] == "class":
+                found = self.member(what[1], name, seen + (class_id,))
+                if found:
+                    return found
+        return None
+
+    def lookup(self, module, name, depth=0):
+        """What a name at the top of a file means, following imports between files."""
+        found = module.scope.get(name)
+        if found is None:
+            for key, value in module.scope.items():
+                if key.startswith("*") and depth < 8:
+                    found = self.lookup(self.modules[value[1]], name, depth + 1)
+                    if found:
+                        return found
+            return None
+        if found[0] != "import":
+            return found
+        _, base, member = found
+        if member is None:
+            return ("package", base, module.file)
+        file = self.find_module(base, module.file)
+        if file and file != module.file and depth < 8:
+            inner = self.lookup(self.modules[file], member, depth + 1)
+            if inner:
+                return inner
+        full = "%s.%s" % (base, member) if base else member
+        return ("package", full, module.file) if self.find_module(full, module.file) else None
+
+
+class Uses(ast.NodeVisitor):
+    """Walks one node's code, keeping simple guesses about what its variables hold."""
+
+    def __init__(self, reader, module, owner, cls):
+        self.r, self.module, self.owner, self.cls = reader, module, owner, cls
+        self.local = {}
+
+    def run(self, body):
+        for n in body:
+            for inner in ast.walk(n):
+                if isinstance(inner, (ast.Import, ast.ImportFrom)):
+                    self.imported(inner)
+        if self.owner == self.module.whole:
+            for n in ast.walk(self.module.tree):
+                if isinstance(n, (ast.Import, ast.ImportFrom)):
+                    self.imported(n)
+        for n in body:
+            if isinstance(n, FUNCS):
+                self.arguments(n)
+                self.wanted_fixtures(n)
+            self.visit(n)
+
+    def imported(self, node):
+        if isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        else:
+            base = node.module or ""
+            if node.level:
+                folder = self.module.file.split("/")[:-1]
+                base = ".".join(folder[: len(folder) - node.level + 1] + ([base] if base else []))
+            names = [base] + ["%s.%s" % (base, a.name) for a in node.names]
+        for name in names:
+            file = self.r.find_module(name, self.module.file)
+            if file:
+                self.r.link(self.owner, self.r.modules[file].whole, node.lineno)
+
+    def arguments(self, func):
+        args = func.args.posonlyargs + func.args.args + func.args.kwonlyargs
+        for i, a in enumerate(args):
+            if i == 0 and self.cls and a.arg in ("self", "cls"):
+                self.local[a.arg] = ("instance", self.cls)
+            else:
+                self.local[a.arg] = self.annotation(a.annotation)
+
+    def wanted_fixtures(self, func):
+        """pytest passes fixtures by parameter name, from the same file or a conftest.py above it."""
+        if self.r.nodes[self.owner]["kind"] != "test" and not any(is_fixture(d) for d in func.decorator_list):
+            return
+        folder = self.module.file.split("/")[:-1]
+        places = [self.module.file] + ["/".join(folder[:i] + ["conftest.py"]) for i in range(len(folder), -1, -1)]
+        for a in func.args.args + func.args.kwonlyargs:
+            for place in places:
+                ident = self.r.fixtures.get(place, {}).get(a.arg)
+                if ident and ident != self.owner:
+                    self.r.link(self.owner, ident, func.lineno)
+                    kind = self.r.returns.get(ident)
+                    if kind and kind[1] is not None:
+                        self.local[a.arg] = Uses(self.r, kind[0], None, None).annotation(kind[1])
+                    break
+
+    def annotation(self, node):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            try:
+                node = ast.parse(node.value, mode="eval").body
+            except SyntaxError:
+                return None
+        if isinstance(node, ast.Subscript) and isinstance(node.value, (ast.Name, ast.Attribute)):
+            name = node.value.id if isinstance(node.value, ast.Name) else node.value.attr
+            if name in ("Optional", "Annotated", "Iterator", "Generator"):
+                inner = node.slice
+                inner = getattr(inner, "value", inner) if type(inner).__name__ == "Index" else inner
+                return self.annotation(inner.elts[0] if isinstance(inner, ast.Tuple) else inner)
+        if isinstance(node, ast.BinOp):
+            return self.annotation(node.left) or self.annotation(node.right)
+        what = self.resolve(node) if node is not None else None
+        return ("instance", what[1]) if what and what[0] == "class" else None
+
+    def resolve(self, node):
+        if isinstance(node, ast.Name):
+            return self.local[node.id] if node.id in self.local else self.r.lookup(self.module, node.id)
+        if isinstance(node, ast.Await):
+            return self.resolve(node.value)
+        if isinstance(node, ast.Call):
+            what = self.resolve(node.func)
+            if isinstance(node.func, ast.Name) and node.func.id == "super" and self.cls:
+                for base in self.r.classes[self.cls]["bases"]:
+                    parent = self.resolve(base)
+                    if parent and parent[0] == "class":
+                        return ("instance", parent[1])
+            if what and what[0] == "class":
+                return ("instance", what[1])
+            if what and what[0] == "node" and what[1] in self.r.returns:
+                module, returns = self.r.returns[what[1]]
+                return Uses(self.r, module, None, None).annotation(returns) if returns is not None else None
+            return None
+        if isinstance(node, ast.Attribute):
+            base = self.resolve(node.value)
+            if base and base[0] == "package":
+                file = self.r.find_module(base[1], base[2])
+                found = self.r.lookup(self.r.modules[file], node.attr) if file else None
+                full = "%s.%s" % (base[1], node.attr)
+                return found or (("package", full, base[2]) if self.r.find_module(full, base[2]) else None)
+            if base and base[0] == "node" and base[1] in self.r.returns and self.r.nodes[base[1]]["kind"] == "value":
+                module, made = self.r.returns[base[1]]
+                inner = Uses(self.r, module, None, None)
+                base = inner.resolve(made) if isinstance(made, ast.Call) else inner.annotation(made)
+            if base and base[0] in ("class", "instance"):
+                return self.r.member(base[1], node.attr)
+        return None
+
+    def note(self, node):
+        what = self.resolve(node)
+        if what and what[0] in ("node", "class") and self.owner:
+            self.r.link(self.owner, what[1], node.lineno)
+        return what
+
+    def visit_Name(self, node):
+        if isinstance(node.ctx, ast.Load):
+            self.note(node)
+
+    def visit_Constant(self, node):
+        """Code is sometimes loaded by a name in text, such as "package.plugin" or "scripts/run.py"."""
+        text = node.value
+        if not isinstance(text, str) or len(text) > 200 or self.owner is None:
+            return
+        if re.search(r"[\w-]\.(py|go|[cm]?[jt]sx?)$", text) and " " not in text:
+            self.r.mentions.append({"from": self.owner, "text": text, "line": node.lineno})
+        elif re.match(r"^[A-Za-z_]\w*(\.\w+)+$", text):
+            file = self.r.find_module(text, self.module.file)
+            if file:
+                self.r.link(self.owner, self.r.modules[file].whole, node.lineno, False)
+
+    def visit_Attribute(self, node):
+        self.note(node)
+        self.visit(node.value)
+
+    def visit_Call(self, node):
+        f = node.func
+        if isinstance(f, ast.Attribute) and self.resolve(f) is None and not f.attr.startswith("__"):
+            base = self.resolve(f.value)
+            outside = isinstance(f.value, ast.Name) and f.value.id in self.module.scope and base is None
+            guesses = self.r.methods.get(f.attr, [])
+            if not outside and base is None and 0 < len(guesses) <= MAX_GUESSES:
+                for g in guesses:
+                    self.r.link(self.owner, g, node.lineno, False)
+        self.generic_visit(node)
+
+    def visit_Assign(self, node):
+        self.generic_visit(node)
+        what = self.resolve(node.value)
+        for t in node.targets:
+            if isinstance(t, ast.Name):
+                self.local[t.id] = what if what and what[0] == "instance" else None
+
+    def visit_AnnAssign(self, node):
+        self.generic_visit(node)
+        if isinstance(node.target, ast.Name):
+            self.local[node.target.id] = self.annotation(node.annotation)
+
+    def visit_With(self, node):
+        for item in node.items:
+            self.visit(item.context_expr)
+            if isinstance(item.optional_vars, ast.Name):
+                what = self.resolve(item.context_expr)
+                self.local[item.optional_vars.id] = what if what and what[0] == "instance" else None
+        for n in node.body:
+            self.visit(n)
+
+    visit_AsyncWith = visit_With
+
+
+def flatten(body):
+    """Top level statements, looking inside `if` and `try` blocks where imports and fallbacks often live."""
+    for node in body:
+        if isinstance(node, ast.If) and not is_main(node):
+            yield from flatten(node.body)
+            yield from flatten(node.orelse)
+        elif isinstance(node, ast.Try):
+            yield from flatten(node.body)
+            for h in node.handlers:
+                yield from flatten(h.body)
+            yield from flatten(node.orelse)
+            yield from flatten(node.finalbody)
+        else:
+            yield node
+
+
+def is_main(node):
+    return "__main__" in ast.dump(node.test)
+
+
+def is_fixture(node):
+    node = node.func if isinstance(node, ast.Call) else node
+    return (node.attr if isinstance(node, ast.Attribute) else getattr(node, "id", "")) == "fixture"
+
+
+def strip_doc(node):
+    body = getattr(node, "body", None)
+    if isinstance(node, FUNCS + (ast.ClassDef,)) and body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) and isinstance(body[0].value.value, str):
+        fields = {f: getattr(node, f, []) for f in node._fields}
+        fields["body"] = body[1:]
+        return type(node)(**fields)
+    return node
+
+
+if __name__ == "__main__":
+    ask = json.load(sys.stdin)
+    reader = Reader(ask["root"], ask["files"])
+    json.dump({"nodes": list(reader.nodes.values()), "edges": list(reader.edges.values()), "warnings": reader.warnings, "mentions": reader.mentions}, sys.stdout)

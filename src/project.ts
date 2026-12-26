@@ -1,0 +1,197 @@
+import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { commandsFor } from './commands.ts';
+import { changedFiles, commitOf, listFiles, withSnapshot } from './git.ts';
+import { Graph, changesBetween } from './graph.ts';
+import type { Change, Edge, Facts, Mention, Node, Report } from './types.ts';
+import { readTypeScript } from './typescript.ts';
+
+const EXTRACTORS = path.resolve(import.meta.dirname, '../extractors');
+const SCRIPT = /\.[cm]?[jt]sx?$/;
+const SKIP = /(^|\/)(node_modules|vendor|dist|build|testdata|\.venv|venv|site-packages)\/|\.d\.[cm]?ts$|\.min\.js$/;
+/** Changes to these cannot break running code, so they are not worth a warning. */
+const HARMLESS = /\.(md|mdx|txt|png|jpe?g|gif|svg|webp|ico|pdf|woff2?)$|(^|\/)(LICENSE|\.gitignore|\.editorconfig)$/i;
+const MAX_BYTES = 1 << 20;
+
+const isCode = (file: string): boolean => !SKIP.test(file) && (SCRIPT.test(file) || file.endsWith('.py') || file.endsWith('.go'));
+
+async function ask(command: string, args: string[], input: unknown): Promise<Facts> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '';
+    let err = '';
+    child.stdout.setEncoding('utf8').on('data', (d: string) => { out += d; });
+    child.stderr.setEncoding('utf8').on('data', (d: string) => { err = (err + d).slice(-2000); });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code !== 0) reject(new Error(err.trim().split('\n').at(-1) ?? `stopped with code ${code}`));
+      else try { resolve(JSON.parse(out) as Facts); } catch { reject(new Error('gave an unreadable answer')); }
+    });
+    child.stdin.on('error', () => {});
+    child.stdin.end(JSON.stringify(input));
+  });
+}
+
+let goReader: Promise<string> | undefined;
+/** Build the Go reader once per version of its source, and keep it in the user's cache folder. */
+function buildGoReader(): Promise<string> {
+  return goReader ??= (async () => {
+    const source = path.join(EXTRACTORS, 'go');
+    const version = createHash('sha1').update(await fs.readFile(path.join(source, 'main.go'))).digest('hex').slice(0, 12);
+    const folder = path.join(process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), '.cache'), 'aftershock');
+    const binary = path.join(folder, `extract-${version}${process.platform === 'win32' ? '.exe' : ''}`);
+    try { await fs.access(binary); } catch {
+      await fs.mkdir(folder, { recursive: true });
+      const partial = `${binary}.${process.pid}`;
+      await promisify(execFile)('go', ['build', '-o', partial, '.'], { cwd: source });
+      await fs.rename(partial, binary);
+    }
+    return binary;
+  })().catch((e: unknown) => { goReader = undefined; throw e; });
+}
+
+/** Read every code file under a folder. A language whose tools are missing becomes a warning, not a failure. */
+export async function readFacts(root: string, all: string[]): Promise<Facts> {
+  const warnings: string[] = [];
+  const files: string[] = [];
+  await Promise.all(all.filter(isCode).map(async (f) => {
+    const stat = await fs.lstat(path.join(root, f)).catch(() => undefined);
+    if (!stat?.isFile()) return;
+    if (stat.size > MAX_BYTES) warnings.push(`${f} is larger than 1 MB and was skipped`);
+    else files.push(f);
+  }));
+  files.sort();
+  const [scripts, python, go] = [files.filter((f) => SCRIPT.test(f)), files.filter((f) => f.endsWith('.py')), files.filter((f) => f.endsWith('.go'))];
+  const optional = async (name: string, list: string[], read: () => Promise<Facts>): Promise<Facts[]> => {
+    if (list.length === 0) return [];
+    try {
+      return [await read()];
+    } catch (error) {
+      const missing = (error as NodeJS.ErrnoException).code === 'ENOENT';
+      warnings.push(`${list.length} ${name} ${list.length === 1 ? 'file was' : 'files were'} not read: ${missing ? `${name} is not installed` : (error as Error).message}`);
+      return [];
+    }
+  };
+  const parts = (await Promise.all([
+    optional('Python', python, () => ask('python3', ['-I', path.join(EXTRACTORS, 'python/extract.py')], { root, files: python })),
+    optional('Go', go, async () => ask(await buildGoReader(), [], { root, files: go })),
+    optional('TypeScript', scripts, async () => readTypeScript(root, scripts))
+  ])).flat();
+  const facts: Facts = { nodes: parts.flatMap((p) => p.nodes), edges: parts.flatMap((p) => p.edges), warnings: [...warnings, ...parts.flatMap((p) => p.warnings)] };
+  facts.edges.push(...calledFromOutside(facts), ...namedInText(facts.nodes, parts.flatMap((p) => p.mentions ?? [])));
+  return facts;
+}
+
+/**
+ * Some methods are never named in the project because a library calls them, such as `ServeHTTP` or `__exit__`.
+ * Whoever uses the class may be relying on them, so the class gets a possible step to each one.
+ */
+function calledFromOutside({ nodes, edges }: Facts): Edge[] {
+  const named = new Set(edges.map((e) => e.to));
+  const owners = new Map(nodes.filter((n) => n.kind === 'class' || n.kind === 'type').map((n) => [`${path.posix.dirname(n.file)}#${n.name}`, n.id]));
+  return nodes.filter((n) => n.kind === 'method' && !named.has(n.id)).flatMap((n) => {
+    // Go methods may live in another file of the same folder, so the folder is enough to find the type.
+    const owner = owners.get(`${path.posix.dirname(n.file)}#${n.name.slice(0, n.name.lastIndexOf('.'))}`);
+    return owner ? [{ from: owner, to: n.id, line: n.start, sure: false }] : [];
+  });
+}
+
+/** Programs often start other files by path, even across languages. The path may be relative to the file, the project, or a folder known only when it runs. */
+function namedInText(nodes: Node[], mentions: Mention[]): Edge[] {
+  const loads = new Map(nodes.filter((n) => n.kind === 'file').map((n) => [n.file, n.id]));
+  return mentions.flatMap(({ from, text, line }) => {
+    const plain = path.posix.normalize(text).replace(/^(\.\.?\/)+/, '');
+    const near = path.posix.join(path.posix.dirname(from.slice(0, from.indexOf('#'))), text);
+    const endings = plain.includes('/') ? [...loads.keys()].filter((f) => f.endsWith(`/${plain}`)) : [];
+    const file = [near, plain].find((f) => loads.has(f)) ?? (endings.length === 1 ? endings[0] : undefined);
+    const to = file && loads.get(file);
+    return to && to !== from ? [{ from, to, line, sure: false }] : [];
+  });
+}
+
+export class Project {
+  readonly root: string;
+  #now: { version: string; facts: Promise<Facts> } | undefined;
+  #past = new Map<string, Promise<Facts>>();
+
+  constructor(root: string) { this.root = root; }
+
+  /** Changes whenever a file is added, removed or saved. */
+  async version(): Promise<string> {
+    const files = await listFiles(this.root);
+    const hash = createHash('sha1');
+    const stats = await Promise.all(files.map((f) => fs.lstat(path.join(this.root, f)).catch(() => undefined)));
+    files.forEach((f, i) => hash.update(`${f}\0${stats[i]?.mtimeMs}\0${stats[i]?.size}\0`));
+    return hash.digest('hex').slice(0, 16);
+  }
+
+  async facts(): Promise<Facts> {
+    const version = await this.version();
+    if (this.#now?.version !== version) {
+      const facts = listFiles(this.root).then((files) => readFacts(this.root, files));
+      this.#now = { version, facts };
+      facts.catch(() => { this.#now = undefined; });
+    }
+    return this.#now!.facts;
+  }
+
+  async graph(): Promise<Graph> { return new Graph(await this.facts()); }
+
+  #factsAt(commit: string): Promise<Facts> {
+    let facts = this.#past.get(commit);
+    if (!facts) {
+      facts = withSnapshot(this.root, commit, async (folder) => {
+        const entries = await fs.readdir(folder, { recursive: true, withFileTypes: true });
+        return readFacts(folder, entries.filter((e) => e.isFile()).map((e) => path.relative(folder, path.join(e.parentPath, e.name)).split(path.sep).join('/')));
+      });
+      this.#past.set(commit, facts);
+      facts.catch(() => this.#past.delete(commit));
+      if (this.#past.size > 4) this.#past.delete(this.#past.keys().next().value!);
+    }
+    return facts;
+  }
+
+  /** What the working folder's changes since a commit could break. */
+  async compare(base = 'HEAD'): Promise<Report> {
+    const commit = await commitOf(this.root, base);
+    const [now, before, files] = await Promise.all([this.facts(), this.#factsAt(commit), changedFiles(this.root, commit)]);
+    const touched = new Set(files);
+    // A file that could be read on one side only would look added or removed as a whole, so trust Git about which files changed.
+    const changes = changesBetween(before, now).filter((c) => touched.has(c.node.file));
+    const removed = new Map(changes.filter((c) => c.kind === 'removed').map((c) => [c.id, c.node]));
+    const graph = new Graph({ nodes: [...now.nodes, ...removed.values()], edges: [...now.edges, ...before.edges.filter((e) => removed.has(e.to))] });
+    const title = changes.length === 0 ? 'Nothing that can break has changed' : `Changes since ${base}`;
+    return this.#report(title, graph, changes, files.filter((f) => !isCode(f) && !HARMLESS.test(f)), now.warnings);
+  }
+
+  /** What could break if these were changed. */
+  async whatIf(ids: string[]): Promise<Report> {
+    const facts = await this.facts();
+    const graph = new Graph(facts);
+    const changes = ids.map((id): Change => {
+      const node = graph.nodes.get(id);
+      if (!node) throw new Error(`There is no code called "${id}"`);
+      return { id, kind: 'edited', node };
+    });
+    return this.#report(`If ${changes.map((c) => c.node.name).join(', ')} changed`, graph, changes, [], facts.warnings);
+  }
+
+  #report(title: string, graph: Graph, changes: Change[], untraced: string[], warnings: string[]): Report {
+    const hits = graph.impact(changes.map((c) => c.id));
+    const gone = new Set(changes.filter((c) => c.kind === 'removed').map((c) => c.id));
+    const tests = hits.filter((h) => graph.nodes.get(h.id)!.kind === 'test' && !gone.has(h.id)).map((h) => h.id);
+    const watched = graph.watched();
+    const quiet = new Set(['test', 'type', 'file']);
+    return {
+      title, changes, hits, tests, untraced, warnings,
+      nodes: Object.fromEntries(hits.map((h) => [h.id, graph.nodes.get(h.id)!])),
+      totalTests: [...graph.nodes.values()].filter((n) => n.kind === 'test' && !gone.has(n.id)).length,
+      unwatched: changes.filter((c) => c.kind !== 'removed' && !quiet.has(c.node.kind) && !watched.has(c.id)).map((c) => c.id),
+      commands: commandsFor(this.root, tests.map((id) => graph.nodes.get(id)!))
+    };
+  }
+}
