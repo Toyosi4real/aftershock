@@ -7,6 +7,8 @@ import { Quake } from './Quake.tsx';
 import { Search } from './Search.tsx';
 
 type Tab = 'code' | 'tests' | 'changes';
+/** Both keys open the search everywhere, but only Apple keyboards have a ⌘ to show. */
+const SHORTCUT = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K';
 
 export function App() {
   const [info, setInfo] = useState<Info | null>(null);
@@ -56,7 +58,7 @@ export function App() {
       <header className="top">
         <button className="brand" onClick={() => go({ base: 'HEAD' })}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" /><circle cx="12" cy="12" r="7" /><circle cx="12" cy="12" r="3" /></svg>Aftershock</button>
         {info && <span className="project">{info.name}</span>}
-        <button className="find" onClick={() => setSearching(true)}><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.500" /><path d="M10.500 10.500L14 14" /></svg>What if this changed...<kbd>⌘K</kbd></button>
+        <button className="find" onClick={() => setSearching(true)}><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.500" /><path d="M10.500 10.500L14 14" /></svg>What if this changed...<kbd>{SHORTCUT}</kbd></button>
         {info && (
           <label className="since"><span>Compare with</span>
             <select value={since ?? ''} onChange={(e) => go({ base: e.target.value })}>
