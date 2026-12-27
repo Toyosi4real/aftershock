@@ -49,6 +49,12 @@ export function commandsFor(root: string, tests: Node[]): string[] {
   }
   return [
     ...[...groups].map(([key, args]): [string, string] => [key, [...args].map(quote).join(' ')]),
-    ...[...go].map(([key, names]): [string, string] => [key, `-run '^(${[...names].join('|')})$'`])
+    ...[...go].map(([key, names]): [string, string] => {
+      // Plain "go test" never runs benchmarks, so the ones picked are asked for by name and run once.
+      const bench = [...names].filter((n) => /^Benchmark([^a-z]|$)/.test(n));
+      const rest = [...names].filter((n) => !bench.includes(n));
+      const only = (list: string[]): string => `'^(${list.join('|')})$'`;
+      return [key, `-run ${rest.length ? only(rest) : "'^$'"}${bench.length ? ` -bench ${only(bench)} -benchtime 1x` : ''}`];
+    })
   ].map(([key, rest]) => { const [dir, command] = key.split('\0') as [string, string]; return inside(dir, `${command} ${rest}`); });
 }

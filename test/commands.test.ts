@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { commandsFor } from '../src/commands.ts';
 import { repo } from './helpers.ts';
@@ -14,4 +15,17 @@ test('Go tests at the top of a module run in that folder', async (t) => {
   });
   const tests = (await project.facts()).nodes.filter((n) => n.kind === 'test');
   assert.deepEqual(commandsFor(root, tests).sort(), ["(cd deep && go test . -run '^(TestTwo)$')", "go test . -run '^(TestOne)$'"]);
+});
+
+test('Go benchmarks are asked for by name, because "go test" skips them otherwise', async (t) => {
+  const { root, project } = await repo(t, {
+    'go.mod': 'module example.com/fast\n\ngo 1.22\n',
+    'fast.go': 'package fast\n\nfunc Sum(n int) int { return n + 1 }\n\nfunc Slow(n int) int { return n * 2 }\n',
+    'fast_test.go': 'package fast\n\nimport "testing"\n\nfunc TestSum(t *testing.T) { Sum(1) }\n\nfunc BenchmarkSum(b *testing.B) { for i := 0; i < b.N; i++ { Sum(i) } }\n\nfunc BenchmarkSlow(b *testing.B) { for i := 0; i < b.N; i++ { Slow(i) } }\n'
+  });
+  assert.deepEqual((await project.whatIf(['fast.go#Sum'])).commands, ["go test . -run '^(TestSum)$' -bench '^(BenchmarkSum)$' -benchtime 1x"]);
+  const slow = (await project.whatIf(['fast.go#Slow'])).commands;
+  assert.deepEqual(slow, ["go test . -run '^$' -bench '^(BenchmarkSlow)$' -benchtime 1x"]);
+  const ran = spawnSync(slow[0]!, { cwd: root, shell: true, encoding: 'utf8' });
+  assert.match(ran.stdout, /BenchmarkSlow\S*\s+1\s/, ran.stdout + ran.stderr);
 });
