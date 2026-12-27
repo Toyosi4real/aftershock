@@ -19,7 +19,8 @@ const MAX_BYTES = 1 << 20;
 
 const isCode = (file: string): boolean => !SKIP.test(file) && (SCRIPT.test(file) || file.endsWith('.py') || file.endsWith('.go'));
 
-async function ask(command: string, args: string[], input: unknown): Promise<Facts> {
+/** Give a language reader its files and wait for the facts. */
+export async function ask(command: string, args: string[], input: unknown): Promise<Facts> {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '';
@@ -27,8 +28,9 @@ async function ask(command: string, args: string[], input: unknown): Promise<Fac
     child.stdout.setEncoding('utf8').on('data', (d: string) => { out += d; });
     child.stderr.setEncoding('utf8').on('data', (d: string) => { err = (err + d).slice(-2000); });
     child.on('error', reject);
-    child.on('close', (code) => {
-      if (code !== 0) reject(new Error(err.trim().split('\n').at(-1) ?? `stopped with code ${code}`));
+    child.on('close', (code, signal) => {
+      // A reader that dies without a word still has to say why its files are missing.
+      if (code !== 0) reject(new Error(err.trim().split('\n').at(-1) || (signal ? `stopped by ${signal}` : `stopped with code ${code}`)));
       else try { resolve(JSON.parse(out) as Facts); } catch { reject(new Error('gave an unreadable answer')); }
     });
     child.stdin.on('error', () => {});

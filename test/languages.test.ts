@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { ask } from '../src/project.ts';
 import { names, reached, repo } from './helpers.ts';
 
 test('TypeScript: follows calls through re-exports, renames, namespaces, methods and interfaces', async (t) => {
@@ -75,6 +76,14 @@ test('a file with a mistake becomes a warning, and the rest is still read', asyn
   assert.ok(facts.nodes.some((n) => n.id === 'b.py#fine'));
   assert.equal(facts.warnings.length, 2);
   assert.match(facts.warnings.join(), /a\.py could not be read.*c\.go could not be read/s);
+});
+
+test('a language reader that fails always says why', async () => {
+  const node = (code: string) => ask(process.execPath, ['-e', code], {});
+  await assert.rejects(node('console.error("first\\nlast line"); process.exit(1)'), /^Error: last line$/);
+  await assert.rejects(node('process.exit(3)'), /^Error: stopped with code 3$/);
+  await assert.rejects(node('process.kill(process.pid, "SIGKILL")'), /^Error: stopped by SIGKILL$/);
+  await assert.rejects(node('console.log("not JSON")'), /unreadable answer/);
 });
 
 test('finds code loaded by name: pytest hooks, module names and scripts in another language', async (t) => {
