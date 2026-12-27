@@ -29,12 +29,14 @@ async function main(): Promise<void> {
   if (values.help) return console.log(HELP);
   if (!['check', 'what-if', 'open', 'mcp'].includes(command)) throw new Error(`Unknown command "${command}". Try --help`);
   if (command === 'what-if' && !name) throw new Error('Say what would change, for example: aftershock what-if Store.update');
+  const port = Number(values.port);
+  if (command === 'open' && !(Number.isInteger(port) && port >= 1 && port <= 65535)) throw new Error(`--port must be a number from 1 to 65535, not "${values.port}"`);
   const project = new Project(await findRoot(values.repo));
   if (command === 'mcp') return serveMcp(project);
   if (command === 'open') {
     const server = createServer(project);
-    server.on('error', (e: NodeJS.ErrnoException) => { console.error(e.code === 'EADDRINUSE' ? `Port ${values.port} is in use. Choose another with --port` : e.message); process.exit(2); });
-    server.listen(Number(values.port), '127.0.0.1', () => console.log(`Aftershock is reading ${project.root}\nOpen http://localhost:${values.port}`));
+    server.on('error', (e: NodeJS.ErrnoException) => { console.error(e.code === 'EADDRINUSE' ? `Port ${port} is in use. Choose another with --port` : e.message); process.exit(2); });
+    server.listen(port, '127.0.0.1', () => console.log(`Aftershock is reading ${project.root}\nOpen http://localhost:${port}`));
     return;
   }
   const report = command === 'check' ? await project.compare(values.base) : await project.whatIf([await pick(project, name!)]);

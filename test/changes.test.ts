@@ -82,6 +82,7 @@ test('the command line answers, and --strict fails when changed code has no test
   assert.equal(typo.status, 2);
   assert.match(typo.stderr, /Unknown command "chek"/);
   assert.match(run('what-if').stderr, /Say what would change/);
+  for (const port of ['http', '0', '70000', '80.5']) assert.match(run('open', '--port', port).stderr, /--port must be a number from 1 to 65535/, port);
   await write({ 'a.ts': SMALL['a.ts'].replace('return 0', 'return 7') });
   const strict = run('--strict');
   assert.equal(strict.status, 1);
