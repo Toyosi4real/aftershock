@@ -26,7 +26,8 @@ export function App() {
     const changed = (): void => { setFocus(readFocus()); setSelected(null); };
     const key = (e: KeyboardEvent): void => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setSearching(true); }
-      if (e.key === 'Escape') setSelected(null);
+      // Escape inside the search only closes the search, and leaves the open detail alone.
+      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) setSelected(null);
     };
     addEventListener('hashchange', changed);
     addEventListener('keydown', key);
