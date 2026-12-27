@@ -7,11 +7,13 @@ export function Search({ onPick, onClose }: { onPick(id: string): void; onClose(
   const [query, setQuery] = useState('');
   const [found, setFound] = useState<Node[]>([]);
   const [at, setAt] = useState(0);
+  // The words the list on screen answers, so "nothing found" waits for the answer.
+  const [answered, setAnswered] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { const d = dialog.current!; d.showModal(); return () => d.close(); }, []);
   useEffect(() => {
     let live = true;
-    const timer = setTimeout(() => api.search(query).then((n) => { if (live) { setFound(n); setAt(0); } }, () => {}), 70);
+    const timer = setTimeout(() => api.search(query).then((n) => { if (live) { setFound(n); setAt(0); setAnswered(query); } }, () => {}), 70);
     return () => { live = false; clearTimeout(timer); };
   }, [query]);
   useEffect(() => { dialog.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' }); }, [at]);
@@ -24,7 +26,7 @@ export function Search({ onPick, onClose }: { onPick(id: string): void; onClose(
           if (e.key === 'Enter' && found[at]) onPick(found[at].id);
         }} />
       <ul id="found" role="listbox">{found.map((n, i) => <li key={n.id} id={`found-${i}`} role="option" aria-selected={i === at} onPointerMove={() => setAt(i)} onClick={() => onPick(n.id)}><strong>{n.name}</strong><span>{n.file}:{n.start}</span></li>)}</ul>
-      {query && found.length === 0 && <p className="note">No code has that name.</p>}
+      {query.trim() && answered === query && found.length === 0 && <p className="note">No code has that name.</p>}
     </dialog>
   );
 }
