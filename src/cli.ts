@@ -27,6 +27,8 @@ async function main(): Promise<void> {
   });
   const [command = 'check', name] = positionals;
   if (values.help) return console.log(HELP);
+  if (!['check', 'what-if', 'open', 'mcp'].includes(command)) throw new Error(`Unknown command "${command}". Try --help`);
+  if (command === 'what-if' && !name) throw new Error('Say what would change, for example: aftershock what-if Store.update');
   const project = new Project(await findRoot(values.repo));
   if (command === 'mcp') return serveMcp(project);
   if (command === 'open') {
@@ -35,8 +37,6 @@ async function main(): Promise<void> {
     server.listen(Number(values.port), '127.0.0.1', () => console.log(`Aftershock is reading ${project.root}\nOpen http://localhost:${values.port}`));
     return;
   }
-  if (command !== 'check' && command !== 'what-if') throw new Error(`Unknown command "${command}". Try --help`);
-  if (command === 'what-if' && !name) throw new Error('Say what would change, for example: aftershock what-if Store.update');
   const report = command === 'check' ? await project.compare(values.base) : await project.whatIf([await pick(project, name!)]);
   console.log(values.json ? JSON.stringify(report, null, 2) : describe(report));
   if (values.strict && report.unwatched.length > 0) process.exitCode = 1;

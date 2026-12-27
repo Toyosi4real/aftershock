@@ -77,6 +77,11 @@ test('the command line answers, and --strict fails when changed code has no test
   const lost = run('what-if', 'nope');
   assert.equal(lost.status, 2);
   assert.match(lost.stderr, /Nothing is called "nope"/);
+  // A mistyped command is named even where there is no repository to read.
+  const typo = spawnSync(process.execPath, [CLI, '--repo', path.join(root, 'missing'), 'chek'], { encoding: 'utf8' });
+  assert.equal(typo.status, 2);
+  assert.match(typo.stderr, /Unknown command "chek"/);
+  assert.match(run('what-if').stderr, /Say what would change/);
   await write({ 'a.ts': SMALL['a.ts'].replace('return 0', 'return 7') });
   const strict = run('--strict');
   assert.equal(strict.status, 1);
