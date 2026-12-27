@@ -39,7 +39,8 @@ export function commandsFor(root: string, tests: Node[]): string[] {
     } else if (t.file.endsWith('.go')) {
       const dir = home(root, t.file, ['go.mod']);
       const folder = path.posix.relative(dir, path.posix.dirname(t.file));
-      const key = `${dir}\0go test ./${quote(folder)}`;
+      // At the top of a module there is no folder to name.
+      const key = `${dir}\0go test ${folder ? `./${quote(folder)}` : '.'}`;
       go.set(key, (go.get(key) ?? new Set()).add(t.name));
     } else {
       const dir = home(root, t.file, ['package.json']);
