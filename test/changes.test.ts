@@ -139,3 +139,16 @@ test('the server only answers this computer and only shows code it has read', as
   for (const url of ['/api/code?id=.env', '/../../src/cli.ts', '/..%2f..%2fpackage.json', '/api/constructor']) assert.match(await get(url), /40[04]$/, url);
   assert.match(await get('/api/changes?base=nope'), /does not know \\"nope\\".*400$/s);
 });
+
+test('the server says how to build the page when it has not been built', async (t) => {
+  const { root, project } = await repo(t, SMALL);
+  const server = createServer(project, path.join(root, 'no-build'));
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  t.after(() => server.close());
+  const { port } = server.address() as { port: number };
+  const page = await fetch(`http://localhost:${port}/`);
+  assert.equal(page.status, 503);
+  assert.match(await page.text(), /npm run build/);
+  assert.equal((await fetch(`http://localhost:${port}/assets/missing.js`)).status, 404);
+  assert.equal((await fetch(`http://localhost:${port}/api/version`)).status, 200);
+});

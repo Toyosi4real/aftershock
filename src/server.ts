@@ -12,7 +12,7 @@ const HEADERS = {
 };
 
 /** Serves the map and its data to this computer only. It can read the project and change nothing. */
-export function createServer(project: Project): http.Server {
+export function createServer(project: Project, dist = DIST): http.Server {
   const answers: Record<string, (q: URLSearchParams) => Promise<unknown>> = {
     '/api/info': async () => {
       const [version, graph, refs, log] = await Promise.all([
@@ -51,10 +51,12 @@ export function createServer(project: Project): http.Server {
       if (make) {
         try { return send(200, 'application/json', JSON.stringify(await make(url.searchParams))); } catch (error) { return send(400, 'application/json', JSON.stringify({ error: (error as Error).message })); }
       }
-      const file = path.join(DIST, url.pathname === '/' ? 'index.html' : path.normalize(decodeURIComponent(url.pathname)));
-      if (!file.startsWith(DIST + path.sep)) return send(404, 'text/plain', 'Not found');
+      const file = path.join(dist, url.pathname === '/' ? 'index.html' : path.normalize(decodeURIComponent(url.pathname)));
+      if (!file.startsWith(dist + path.sep)) return send(404, 'text/plain', 'Not found');
       return send(200, TYPES[path.extname(file)] ?? 'application/octet-stream', await fs.readFile(file));
     } catch {
+      // "open" on its own does not build the page, so a fresh clone has nothing to show yet.
+      if (request.url === '/' && !(await fs.stat(path.join(dist, 'index.html')).catch(() => undefined))) return send(503, 'text/plain; charset=utf-8', 'The map has not been built yet. Run "npm run build", then reload this page.');
       return send(404, 'text/plain', 'Not found');
     }
   });
