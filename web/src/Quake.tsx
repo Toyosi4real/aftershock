@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import type { Report } from '../../src/types.ts';
-import { label } from '../../src/text.ts';
+import { label, many } from '../../src/text.ts';
 import { LAST, layOut, route, type Layout, type Spot } from './layout.ts';
 
 interface View { x: number; y: number; scale: number }
@@ -70,7 +70,7 @@ export function Quake({ report, selected, pointed, onPoint, onSelect }: { report
             })}
             {labels && layout.sectors.map((s) => <text key={s.file} x={s.x} y={s.y} className="file" textAnchor={s.left ? 'end' : 'start'} style={{ fontSize: 13 / Math.min(1, view.scale) }}>{short(s.file)}</text>)}
             {layout.spots.map((s) => (
-              <g key={s.hit.id} transform={`translate(${s.x} ${s.y})`} role="button" tabIndex={0} aria-label={`${label(s.node)}, ${s.hit.distance === 0 ? 'changed' : `${s.hit.distance} steps away`}`}
+              <g key={s.hit.id} transform={`translate(${s.x} ${s.y})`} role="button" tabIndex={0} aria-label={`${label(s.node)}, ${s.hit.distance === 0 ? 'changed' : `${many(s.hit.distance, 'step')} away`}`}
                 className={`spot ${s.node.kind} ${s.hit.distance === 0 ? 'epicentre' : ''} ${chain.has(s.hit.id) ? 'lit' : ''} ${selected === s.hit.id ? 'on' : ''}`}
                 onPointerEnter={() => onPoint(s.hit.id)} onPointerLeave={() => onPoint(null)} onFocus={() => onPoint(s.hit.id)} onBlur={() => onPoint(null)}
                 onClick={() => { if (!drag.current?.far) onSelect(s.hit.id); }} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(s.hit.id); } }}>

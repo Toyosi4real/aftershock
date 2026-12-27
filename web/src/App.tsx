@@ -99,7 +99,7 @@ function Findings({ report, selected, onPoint, onSelect }: { report: Report; sel
       <ul className="list" role="tabpanel">
         {lists[tab].map((h) => (
           <li key={h.id}><button className={selected === h.id ? 'on' : ''} onClick={() => onSelect(h.id)} onPointerEnter={() => onPoint(h.id)} onPointerLeave={() => onPoint(null)}>
-            <i style={{ background: `var(--heat-${Math.min(6, h.distance)})` }} title={`${h.distance} steps away`}>{h.distance}</i>
+            <i style={{ background: `var(--heat-${Math.min(6, h.distance)})` }} title={h.distance === 0 ? 'Changed' : `${many(h.distance, 'step')} away`}>{h.distance}</i>
             <span><strong>{label(report.nodes[h.id]!)}</strong><small>{report.nodes[h.id]!.file}:{report.nodes[h.id]!.start}{h.sure ? '' : ', possible'}</small></span>
           </button></li>
         ))}
