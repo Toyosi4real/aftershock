@@ -20,6 +20,19 @@ test('TypeScript: follows calls through re-exports, renames, namespaces, methods
   assert.deepEqual(names(total, total.tests), ['shop > closes']);
 });
 
+test('TypeScript: overload signatures belong to the function they describe', async (t) => {
+  const SIZE = 'export function size(x: string): number;\nexport function size(x: number): number;\nexport function size(x: unknown) { return String(x).length; }\nexport class Box {\n  fit(x: string): boolean;\n  fit(x: number): boolean;\n  fit(x: unknown) { return size(x as string) > 0; }\n}\ndeclare function outside(x: number): number;\nexport const twice = (n: number) => outside(n) * 2;\n';
+  const { project, write } = await repo(t, {
+    'size.ts': SIZE,
+    'size.test.ts': "import { test } from 'node:test';\nimport { Box } from './size.ts';\ntest('fits', () => { new Box().fit(1); });\n"
+  });
+  const nodes = (await project.facts()).nodes.filter((n) => n.file === 'size.ts' && n.kind !== 'file');
+  assert.deepEqual(nodes.map((n) => `${n.name} ${n.start}-${n.end}`).sort(), ['Box 4-8', 'Box.fit 5-7', 'outside 9-9', 'size 1-3', 'twice 10-10']);
+  assert.deepEqual(reached(await project.whatIf(['size.ts#size'])), { size: '0', 'Box.fit': '1', fits: '2' });
+  await write({ 'size.ts': SIZE.replace('size(x: number): number', 'size(x: bigint): number') });
+  assert.deepEqual((await project.compare()).changes.map((c) => `${c.kind} ${c.node.name}`), ['edited size']);
+});
+
 test('Python: follows imports, inheritance, attributes, return types and pytest fixtures', async (t) => {
   const { project } = await repo(t, {
     'lib/pyproject.toml': '',

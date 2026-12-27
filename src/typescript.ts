@@ -51,6 +51,17 @@ export function readTypeScript(root: string, files: string[]): Facts {
     };
     add(source, '(file)', 'file');
     const isTestFile = TEST_FILE.test(file);
+    /** Overload signatures are part of the function that follows them, not code of their own. */
+    const waiting = new Map<string, ts.Node[]>();
+    const addCallable = (node: ts.Node & { body?: ts.Node }, name: string, kind: Kind): void => {
+      const overload = ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) || ts.isConstructorDeclaration(node);
+      if (overload && !node.body) { waiting.set(name, [...(waiting.get(name) ?? []), node]); return; }
+      const id = add(node, name, kind);
+      const signatures = (overload && waiting.get(name)) || [];
+      waiting.delete(name);
+      for (const s of signatures) owners.set(s, id);
+      if (signatures[0]) nodes.at(-1)!.start = lineOf(signatures[0].getStart(source));
+    };
 
     const inClass = (owner: ts.ClassLikeDeclaration | ts.InterfaceDeclaration, prefix: string): void => {
       for (const member of owner.members) {
@@ -59,11 +70,11 @@ export function readTypeScript(root: string, files: string[]): Facts {
         const callable = ts.isMethodDeclaration(member) || ts.isConstructorDeclaration(member) || ts.isAccessor(member) || ts.isMethodSignature(member)
           || (ts.isPropertyDeclaration(member) && member.initializer !== undefined && (ts.isArrowFunction(member.initializer) || ts.isFunctionExpression(member.initializer)))
           || (ts.isPropertySignature(member) && member.type !== undefined && ts.isFunctionTypeNode(member.type));
-        if (callable) add(member, `${prefix}.${name}`, 'method');
+        if (callable) addCallable(member, `${prefix}.${name}`, 'method');
       }
     };
     const visit = (node: ts.Node, group: string): void => {
-      if (ts.isFunctionDeclaration(node)) { add(node, node.name?.text ?? 'default', 'function'); return; }
+      if (ts.isFunctionDeclaration(node)) { addCallable(node, node.name?.text ?? 'default', 'function'); return; }
       if (ts.isClassDeclaration(node)) { const name = node.name?.text ?? 'default'; add(node, name, 'class'); inClass(node, name); return; }
       if (ts.isInterfaceDeclaration(node)) { add(node, node.name.text, 'type'); inClass(node, node.name.text); return; }
       if (ts.isTypeAliasDeclaration(node) || ts.isEnumDeclaration(node)) { add(node, node.name.text, 'type'); return; }
@@ -87,6 +98,8 @@ export function readTypeScript(root: string, files: string[]): Facts {
       ts.forEachChild(node, (c) => visit(c, group));
     };
     ts.forEachChild(source, (c) => visit(c, ''));
+    // Signatures with no body after them, as in `declare function`, stand for themselves.
+    for (const [name, signatures] of waiting) for (const s of signatures) add(s, name, ts.isFunctionDeclaration(s) ? 'function' : 'method');
   }
 
   const ownerOf = (node: ts.Node | undefined): string | undefined => {
