@@ -43,6 +43,15 @@ test('pointing an import somewhere else is a change, even when the function read
   assert.deepEqual((await project.compare()).changes.map((c) => c.node.name), ['a']);
 });
 
+test('a renamed file leaves behind the code that still uses its old name', async (t) => {
+  const { root, project } = await repo(t, SMALL);
+  git(root, 'mv', 'b.ts', 'moved.ts');
+  const r = await project.compare();
+  assert.deepEqual(r.changes.map((c) => `${c.kind} ${c.id}`).sort(), ['added moved.ts#b', 'added moved.ts#old', 'removed b.ts#b', 'removed b.ts#old']);
+  assert.equal(reached(r).a, '1');
+  assert.deepEqual(r.commands, ['node --test a.test.ts']);
+});
+
 test('compares with any commit, sees new files, and never touches the working folder', async (t) => {
   const { root, project, write } = await repo(t, SMALL);
   await write({ 'a.ts': SMALL['a.ts'].replace('+ 1', '+ 2') });

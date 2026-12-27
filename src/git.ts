@@ -40,7 +40,8 @@ export async function listFiles(root: string): Promise<string[]> {
 }
 
 export async function changedFiles(root: string, commit: string): Promise<string[]> {
-  const [changed, fresh] = await Promise.all([git(root, 'diff', '--name-only', '--no-ext-diff', '--no-textconv', '-z', commit, '--'), git(root, 'ls-files', '-z', '-o', '--exclude-standard')]);
+  // A renamed file is listed under both names, so code that still uses the old one is found.
+  const [changed, fresh] = await Promise.all([git(root, 'diff', '--name-only', '--no-renames', '--no-ext-diff', '--no-textconv', '-z', commit, '--'), git(root, 'ls-files', '-z', '-o', '--exclude-standard')]);
   return [...new Set([...lines(changed), ...lines(fresh)])].sort();
 }
 
