@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { createServer } from '../src/server.ts';
+import type { Report } from '../src/types.ts';
 import { git, names, reached, repo } from './helpers.ts';
 
 const CLI = path.resolve(import.meta.dirname, '../src/cli.ts');
@@ -102,6 +103,21 @@ test('the command line answers, and --strict fails when changed code has no test
   const strict = run('--strict');
   assert.equal(strict.status, 1);
   assert.match(strict.stdout, /No test reaches\n {2}lonely/);
+});
+
+test('--json prints the whole report for scripts, from any folder of the project', async (t) => {
+  const { root, write } = await repo(t, { ...SMALL, 'deep/keep.txt': '' });
+  await write({ 'b.ts': SMALL['b.ts'].replace('return 1', 'return 4') });
+  const run = (...args: string[]) => spawnSync(process.execPath, [CLI, '--repo', path.join(root, 'deep'), '--json', ...args], { encoding: 'utf8' });
+  const report = JSON.parse(run('check').stdout) as Report;
+  assert.deepEqual(report.changes.map((c) => `${c.kind} ${c.id}`), ['edited b.ts#b']);
+  assert.deepEqual(report.tests, ['a.test.ts#a works']);
+  assert.deepEqual(report.commands, ['node --test a.test.ts']);
+  assert.deepEqual(report.hits.map((h) => [h.id, h.distance, h.via]).slice(0, 2), [['b.ts#b', 0, null], ['a.ts#a', 1, 'b.ts#b']]);
+  assert.ok(report.hits.every((h) => report.nodes[h.id]), 'every hit can be looked up');
+  assert.deepEqual((JSON.parse(run('what-if', 'lonely').stdout) as Report).unwatched, ['a.ts#lonely']);
+  const failed = run('what-if', 'nope');
+  assert.deepEqual([failed.status, failed.stdout], [2, '']);
 });
 
 test('coding agents get the same answers over MCP', async (t) => {
