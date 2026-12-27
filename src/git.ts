@@ -13,10 +13,13 @@ export async function git(root: string, ...args: string[]): Promise<string> {
 }
 
 export async function findRoot(folder: string): Promise<string> {
+  const full = path.resolve(folder);
+  if (!(await fs.stat(full).catch(() => undefined))?.isDirectory()) throw new Error(`There is no folder at ${full}`);
   try {
-    return (await git(path.resolve(folder), 'rev-parse', '--show-toplevel')).trim();
-  } catch {
-    throw new Error(`${path.resolve(folder)} is not inside a Git repository`);
+    return (await git(full, 'rev-parse', '--show-toplevel')).trim();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error('Git is not installed, and Aftershock needs it to see what changed');
+    throw new Error(`${full} is not inside a Git repository`);
   }
 }
 
