@@ -21,9 +21,10 @@ export function describe(r: Report, limit = 25): string {
       if (reached.length > limit) out.push(`  and ${reached.length - limit} more`);
     }
   }
-  if (r.unwatched.length) out.push('', 'No test reaches', ...r.unwatched.map((id) => `  ${label(node(id))}  ${place(node(id))}`));
+  const more = (n: number): string[] => (n > limit ? [`  and ${n - limit} more`] : []);
+  if (r.unwatched.length) out.push('', 'No test reaches', ...r.unwatched.slice(0, limit).map((id) => `  ${label(node(id))}  ${place(node(id))}`), ...more(r.unwatched.length));
   if (r.commands.length) out.push('', 'Tests to run', ...r.commands.map((c) => `  ${c}`));
-  if (r.untraced.length) out.push('', 'Also changed, but cannot be traced. Run every test if these matter', ...r.untraced.slice(0, limit).map((f) => `  ${f}`));
+  if (r.untraced.length) out.push('', 'Also changed, but cannot be traced. Run every test if these matter', ...r.untraced.slice(0, limit).map((f) => `  ${f}`), ...more(r.untraced.length));
   if (r.warnings.length) out.push('', ...r.warnings.map((w) => `Warning: ${w}`));
   return out.join('\n');
 }
