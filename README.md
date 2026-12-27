@@ -50,7 +50,10 @@ In a terminal:
 node src/cli.ts check --repo ~/code/my-project              # uncommitted changes
 node src/cli.ts check --base main --strict                  # a branch; exits with 1 if changed code has no test
 node src/cli.ts what-if Store.update                        # an imagined change
+node src/cli.ts check --json                                # the full report, for scripts
 ```
+
+`check` and `what-if` exit with 2 when something goes wrong, such as a name that matches nothing. If port 4242 is taken, start the map on another with `npm start -- --repo ~/code/my-project --port 4300`.
 
 For Claude Code:
 
