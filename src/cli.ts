@@ -28,6 +28,8 @@ async function main(): Promise<void> {
   const [command = 'check', name] = positionals;
   if (values.help) return console.log(HELP);
   if (!['check', 'what-if', 'open', 'mcp'].includes(command)) throw new Error(`Unknown command "${command}". Try --help`);
+  // A branch typed after "check" would otherwise be ignored, and the answer would be about the wrong changes.
+  if (command !== 'what-if' && name !== undefined) throw new Error(`"${command}" does not take "${name}".${command === 'check' ? ` To compare with a commit or branch, use --base ${name}` : ' Try --help'}`);
   if (command === 'what-if' && !name) throw new Error('Say what would change, for example: aftershock what-if Store.update');
   const port = Number(values.port);
   if (command === 'open' && !(Number.isInteger(port) && port >= 1 && port <= 65535)) throw new Error(`--port must be a number from 1 to 65535, not "${values.port}"`);

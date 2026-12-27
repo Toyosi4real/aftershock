@@ -91,6 +91,7 @@ test('the command line answers, and --strict fails when changed code has no test
   assert.equal(typo.status, 2);
   assert.match(typo.stderr, /Unknown command "chek"/);
   assert.match(run('what-if').stderr, /Say what would change/);
+  assert.match(run('check', 'main').stderr, /"check" does not take "main"\. To compare with a commit or branch, use --base main/);
   const where = (folder: string) => spawnSync(process.execPath, [CLI, '--repo', folder], { encoding: 'utf8' }).stderr;
   assert.match(where(path.join(root, 'missing')), /There is no folder at .*missing/);
   assert.match(where(path.dirname(root)), /is not inside a Git repository/);
