@@ -172,6 +172,7 @@ export class Project {
 
   /** What could break if these were changed. */
   async whatIf(ids: string[]): Promise<Report> {
+    if (ids.length === 0) throw new Error('Say which code would change');
     const facts = await this.facts();
     const graph = new Graph(facts);
     const changes = ids.map((id): Change => {

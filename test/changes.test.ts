@@ -138,6 +138,8 @@ test('the server only answers this computer and only shows code it has read', as
   assert.match(await get('/api/info', 'evil.example'), /403$/);
   for (const url of ['/api/code?id=.env', '/../../src/cli.ts', '/..%2f..%2fpackage.json', '/api/constructor']) assert.match(await get(url), /40[04]$/, url);
   assert.match(await get('/api/changes?base=nope'), /does not know \\"nope\\".*400$/s);
+  assert.match(await get('/api/what-if?id=b.ts%23b&id=a.ts%23lonely'), /If b, lonely changed.*200$/s);
+  assert.match(await get('/api/what-if'), /Say which code would change.*400$/s);
 });
 
 test('the server says how to build the page when it has not been built', async (t) => {
