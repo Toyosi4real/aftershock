@@ -83,6 +83,8 @@ test('the command line answers, and --strict fails when changed code has no test
   const { root, write } = await repo(t, SMALL);
   const run = (...args: string[]) => spawnSync(process.execPath, [CLI, '--repo', root, ...args], { encoding: 'utf8' });
   assert.match(run('what-if', 'b').stdout, /1 change, 1 other place could break, 1 of 2 tests would notice/);
+  assert.match(run('what-if', 'b', 'lonely', 'a.ts#lonely').stdout, /If b, lonely changed: 2 changes, 1 other place could break/);
+  assert.match(run('what-if', 'b', 'nope').stderr, /Nothing is called "nope"/);
   const lost = run('what-if', 'nope');
   assert.equal(lost.status, 2);
   assert.match(lost.stderr, /Nothing is called "nope"/);

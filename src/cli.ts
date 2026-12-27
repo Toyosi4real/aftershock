@@ -9,7 +9,7 @@ import { describe } from './text.ts';
 const HELP = `aftershock [command]
 
   check              What your uncommitted changes could break, and the tests to run (default)
-  what-if <name>     What could break if a function, class, type or constant changed
+  what-if <name>...  What could break if these functions, classes, types or constants changed
   open               Show the map in your browser
   mcp                Answer coding agents over stdio
 
@@ -25,7 +25,8 @@ async function main(): Promise<void> {
     allowPositionals: true,
     options: { repo: { type: 'string', default: '.' }, base: { type: 'string', default: 'HEAD' }, port: { type: 'string', default: '4242' }, json: { type: 'boolean' }, strict: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } }
   });
-  const [command = 'check', name] = positionals;
+  const [command = 'check', ...names] = positionals;
+  const name = names[0];
   if (values.help) return console.log(HELP);
   if (!['check', 'what-if', 'open', 'mcp'].includes(command)) throw new Error(`Unknown command "${command}". Try --help`);
   // A branch typed after "check" would otherwise be ignored, and the answer would be about the wrong changes.
@@ -41,7 +42,7 @@ async function main(): Promise<void> {
     server.listen(port, '127.0.0.1', () => console.log(`Aftershock is reading ${project.root}\nOpen http://localhost:${port}`));
     return;
   }
-  const report = command === 'check' ? await project.compare(values.base) : await project.whatIf([await pick(project, name!)]);
+  const report = command === 'check' ? await project.compare(values.base) : await project.whatIf([...new Set(await Promise.all(names.map((n) => pick(project, n))))]);
   console.log(values.json ? JSON.stringify(report, null, 2) : describe(report));
   if (values.strict && report.unwatched.length > 0) process.exitCode = 1;
 }
