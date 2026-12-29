@@ -5,9 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { commandsFor } from './commands.ts';
-import { changedFiles, commitOf, listFiles, withSnapshot } from './git.ts';
+import { faultLines } from './faultlines.ts';
+import { changedFiles, commitOf, git, listFiles, withSnapshot } from './git.ts';
 import { Graph, changesBetween } from './graph.ts';
-import type { Change, Edge, Facts, Mention, Node, Report } from './types.ts';
+import { readHistory } from './history.ts';
+import type { Change, Edge, FaultLines, Facts, Mention, Node, Report } from './types.ts';
 import { readTypeScript } from './typescript.ts';
 
 const EXTRACTORS = path.resolve(import.meta.dirname, '../extractors');
@@ -119,6 +121,7 @@ export class Project {
   readonly root: string;
   #now: { version: string; facts: Promise<Facts> } | undefined;
   #past = new Map<string, Promise<Facts>>();
+  #lines: { key: string; lines: Promise<FaultLines> } | undefined;
 
   constructor(root: string) { this.root = root; }
 
@@ -181,6 +184,18 @@ export class Project {
       return { id, kind: 'edited', node };
     });
     return this.#report(`If ${changes.map((c) => c.node.name).join(', ')} changed`, graph, changes, [], facts.warnings);
+  }
+
+  /** Where the code is most dangerous to change, before anything has changed. */
+  async faultLines(): Promise<FaultLines> {
+    // A commit changes the history without changing a file, so the answer belongs to both.
+    const key = `${await this.version()} ${await git(this.root, 'rev-parse', '--verify', '--quiet', 'HEAD').catch(() => '')}`;
+    if (this.#lines?.key !== key) {
+      const lines = this.facts().then(async (facts) => faultLines(path.basename(this.root), new Graph(facts), await readHistory(this.root, facts.nodes), facts.warnings));
+      this.#lines = { key, lines };
+      lines.catch(() => { this.#lines = undefined; });
+    }
+    return this.#lines!.lines;
   }
 
   #report(title: string, graph: Graph, changes: Change[], untraced: string[], warnings: string[]): Report {

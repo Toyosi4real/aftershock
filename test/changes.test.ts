@@ -72,12 +72,11 @@ test('works before the first commit', async (t) => {
   assert.ok(r.changes.length > 5 && r.changes.every((c) => c.kind === 'added'));
 });
 
-test('search puts exact names first, and shows where a mistake would travel furthest', async (t) => {
+test('search puts exact names first', async (t) => {
   const { project } = await repo(t, { 'm.ts': 'export class Box { #open() { return 1; } reopen() { return this.#open(); } openAll() { return this.reopen(); } }\nexport const spare = 1;\n' });
   const graph = await project.graph();
   assert.deepEqual(graph.search('open').map((n) => n.name), ['Box.#open', 'Box.openAll', 'Box.reopen']);
   assert.deepEqual(graph.search(''), []);
-  assert.deepEqual(graph.faults(1).map((f) => [f.node.name, f.reach, f.tests]), [['Box.#open', 3, 0]]);
 });
 
 test('the command line answers, and --strict fails when changed code has no test', async (t) => {
@@ -129,7 +128,7 @@ test('coding agents get the same answers over MCP', async (t) => {
     const r = await client.callTool({ name, arguments: args });
     return { text: (r.content as { text: string }[])[0]!.text, failed: r.isError === true };
   };
-  assert.deepEqual((await client.listTools()).tools.map((x) => x.name).sort(), ['check_changes', 'find_code', 'what_if']);
+  assert.deepEqual((await client.listTools()).tools.map((x) => x.name).sort(), ['check_changes', 'fault_lines', 'find_code', 'what_if']);
   assert.match((await call('check_changes', {})).text, /Nothing that can break has changed/);
   await write({ 'b.ts': SMALL['b.ts'].replace('return 1', 'return 4') });
   assert.match((await call('check_changes', {})).text, /edited {2}b .*node --test a\.test\.ts/s);

@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
+import { describeLines, narrow } from './faultlines.ts';
 import type { Project } from './project.ts';
 import { describe, label, many } from './text.ts';
 
@@ -30,6 +31,13 @@ export function createMcp(project: Project): McpServer {
     inputSchema: { name: z.string().min(1).describe('A name such as "Store.update", or a full id such as "src/store.ts#Store.update"') },
     annotations: readOnly
   }, ({ name }) => answer(async () => describe(await project.whatIf([await pick(project, name)]))));
+
+  server.registerTool('fault_lines', {
+    title: 'Where to be careful',
+    description: 'Before editing, ranks the code that is most dangerous to change: a lot depends on it, no test or only a distant one reaches it, and it changes often. Give a file or folder to ask what to be careful around there. Every entry shows the three parts of its score and explains itself in a sentence. A rule of thumb, not a forecast of bugs.',
+    inputSchema: { path: z.string().optional().describe('A file, a folder or part of a name, such as "src/store.ts". Leave out for the whole project'), limit: z.number().int().min(1).max(100).default(10) },
+    annotations: readOnly
+  }, ({ path, limit }) => answer(async () => describeLines(narrow(await project.faultLines(), project.root, path ? [path] : [], limit))));
 
   server.registerTool('find_code', {
     title: 'Find code by name',

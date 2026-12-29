@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
+import { narrow } from './faultlines.ts';
 import { git } from './git.ts';
 import type { Project } from './project.ts';
 
@@ -30,7 +31,7 @@ export function createServer(project: Project, dist = DIST): http.Server {
     '/api/version': async () => ({ version: await project.version() }),
     '/api/changes': (q) => project.compare(q.get('base') || 'HEAD'),
     '/api/what-if': (q) => project.whatIf(q.getAll('id')),
-    '/api/faults': async () => (await project.graph()).faults(9),
+    '/api/fault-lines': async (q) => narrow(await project.faultLines(), project.root, q.getAll('q').filter(Boolean), Math.min(500, Math.max(1, Number(q.get('limit')) || 100))),
     '/api/search': async (q) => (await project.graph()).search(q.get('q') ?? '', 30),
     '/api/code': async (q) => {
       const node = (await project.graph()).nodes.get(q.get('id') ?? '');

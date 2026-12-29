@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { Report } from '../../src/types.ts';
+import type { FaultLines, Report } from '../../src/types.ts';
 import { label, many } from '../../src/text.ts';
-import { api, readFocus, writeFocus, type Fault, type Focus, type Info } from './api.ts';
+import { api, readFocus, writeFocus, type Focus, type Info } from './api.ts';
 import { Detail } from './Detail.tsx';
+import { Lines, cover } from './Lines.tsx';
 import { Quake } from './Quake.tsx';
 import { Search } from './Search.tsx';
 
@@ -14,14 +15,19 @@ export function App() {
   const [info, setInfo] = useState<Info | null>(null);
   const [focus, setFocus] = useState<Focus>(readFocus);
   const [report, setReport] = useState<Report | null>(null);
-  const [faults, setFaults] = useState<Fault[]>([]);
+  const [lines, setLines] = useState<FaultLines | null>(null);
+  const [chosen, setChosen] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
   const [pointed, setPointed] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
   const [version, setVersion] = useState('');
 
-  const go = useCallback((next: Focus): void => { setSearching(false); setSelected(null); setPointed(null); location.hash = writeFocus(next); }, []);
+  const go = useCallback((next: Focus): void => {
+    setSearching(false); setSelected(null); setPointed(null); location.hash = writeFocus(next);
+    // On a narrow screen the map sits above the list, so bring the chosen entry's ring into view.
+    if ('lines' in next && matchMedia('(max-width: 860px)').matches) scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
   useEffect(() => {
     const changed = (): void => { setFocus(readFocus()); setSelected(null); };
     const key = (e: KeyboardEvent): void => {
@@ -43,27 +49,37 @@ export function App() {
   useEffect(() => {
     if (!version) return;
     let live = true;
-    Promise.all([api.info(), api.report(focus), api.faults()]).then(([i, r, f]) => {
+    const ranked = api.lines();
+    // The fault lines show the ring of one entry: the one asked for, or the most dangerous. A name that has gone falls back to the top.
+    const ring = 'lines' in focus ? ranked.then(async (l): Promise<[string | null, Report | null]> => {
+      const top = l.lines[0]?.id ?? null;
+      const want = focus.lines ?? top;
+      if (want === null) return [null, null];
+      return api.report({ ids: [want] }).then((r): [string, Report] => [want, r], async () => (top === null ? [null, null] : [top, await api.report({ ids: [top] })]));
+    }) : api.report(focus).then((r): [null, Report] => [null, r]);
+    Promise.all([api.info(), ring, ranked]).then(([i, [at, r], l]) => {
       if (!live) return;
-      setInfo(i); setReport(r); setFaults(f); setError('');
-      setSelected((id) => (id && r.nodes[id] ? id : null));
+      setInfo(i); setReport(r); setLines(l); setChosen(at); setError('');
+      setSelected((id) => (id && r?.nodes[id] ? id : null));
       setPointed(null);
-    }, (e: Error) => { if (live) { setError(e.message); setReport(null); } });
+    }, (e: Error) => { if (live) { setError(e.message); setReport(null); setLines(null); } });
     return () => { live = false; };
   }, [version, focus]);
 
-  const calm = report !== null && report.changes.length === 0;
+  const ranking = 'lines' in focus;
+  const calm = !ranking && report !== null && report.changes.length === 0;
   const since = 'base' in focus ? focus.base : null;
   return (
-    <div className={`app ${selected ? 'open' : ''} ${calm ? 'calm' : ''}`}>
+    <div className={`app ${selected ? 'open' : ''} ${calm ? 'calm' : ''} ${ranking ? 'ranking' : ''}`}>
       <header className="top">
         <button className="brand" onClick={() => go({ base: 'HEAD' })}><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" /><circle cx="12" cy="12" r="7" /><circle cx="12" cy="12" r="3" /></svg>Aftershock</button>
         {info && <span className="project">{info.name}</span>}
         <button className="find" onClick={() => setSearching(true)}><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.500" /><path d="M10.500 10.500L14 14" /></svg>What if this changed...<kbd>{SHORTCUT}</kbd></button>
+        <button className={`lens ${ranking ? 'on' : ''}`} aria-pressed={ranking} aria-label="Fault lines" title="Where a change is most dangerous" onClick={() => go(ranking ? { base: 'HEAD' } : { lines: null })}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2.500l4.500 3-2.500 3 5.500 1.500-1.500 3 5.500 1" /></svg><span>Fault lines</span></button>
         {info && (
           <label className="since"><span>Compare with</span>
             <select value={since ?? ''} onChange={(e) => go({ base: e.target.value })}>
-              {since === null && <option value="">An imagined change</option>}
+              {since === null && <option value="">{ranking ? 'No comparison' : 'An imagined change'}</option>}
               <option value="HEAD">Last commit</option>
               {since && since !== 'HEAD' && !info.branches.includes(since) && !info.commits.some((c) => c.id === since) && <option value={since}>{since}</option>}
               <optgroup label="Branches">{info.branches.map((b) => <option key={b}>{b}</option>)}</optgroup>
@@ -73,10 +89,11 @@ export function App() {
         )}
       </header>
       {error && <p className="error" role="alert">{error}</p>}
-      {report && !calm && <Quake report={report} selected={selected} pointed={pointed} onPoint={setPointed} onSelect={setSelected} />}
-      {report && !calm && <Findings report={report} selected={selected} onPoint={setPointed} onSelect={setSelected} />}
-      {report && calm && info && <Calm info={info} faults={faults} since={since ?? 'HEAD'} untraced={report.untraced} onPick={(id) => go({ ids: [id] })} />}
-      {!report && !error && <p className="loading">Reading the code...</p>}
+      {report && (ranking ? lines !== null : !calm) && <Quake report={report} selected={selected} pointed={pointed} onPoint={setPointed} onSelect={setSelected} />}
+      {ranking && lines && <Lines all={lines} at={chosen} onPick={(id) => go({ lines: id })} onOpen={(id) => go({ ids: [id] })} />}
+      {report && !calm && !ranking && <Findings report={report} selected={selected} onPoint={setPointed} onSelect={setSelected} />}
+      {report && calm && info && <Calm info={info} lines={lines} since={since ?? 'HEAD'} untraced={report.untraced} onPick={(id) => go({ lines: id })} />}
+      {(ranking ? !lines : !report) && !error && <p className="loading">Reading the code...</p>}
       {report && selected && report.nodes[selected] && <Detail report={report} id={selected} onSelect={setSelected} onWhatIf={(id) => go({ ids: [id] })} onClose={() => setSelected(null)} />}
       {searching && <Search onPick={(id) => go({ ids: [id] })} onClose={() => setSearching(false)} />}
     </div>
@@ -131,21 +148,22 @@ function Commands({ commands }: { commands: string[] }) {
 }
 
 /** With no changes there is no quake to show, so show where one would do the most damage. */
-function Calm({ info, faults, since, untraced, onPick }: { info: Info; faults: Fault[]; since: string; untraced: string[]; onPick(id: string): void }) {
-  const most = Math.max(1, ...faults.map((f) => f.reach));
+function Calm({ info, lines, since, untraced, onPick }: { info: Info; lines: FaultLines | null; since: string; untraced: string[]; onPick(id: string | null): void }) {
+  const faults = lines?.lines.slice(0, 9) ?? [];
   return (
     <main className="quiet">
       <h1>All quiet</h1>
       <p className="lead">No code has changed since {since === 'HEAD' ? 'the last commit' : since}. {untraced.length > 0 && `${many(untraced.length, 'other file')} changed, such as ${untraced[0]}. `}Edit a file and the map appears here.</p>
-      {faults.length > 0 && <><h2>Where a mistake would travel furthest</h2>
+      {faults.length > 0 && <><h2>Where a change is most dangerous</h2>
       <ol className="faults">{faults.map((f) => (
-        <li key={f.node.id}><button onClick={() => onPick(f.node.id)}>
+        <li key={f.id}><button onClick={() => onPick(f.id)} title={f.why}>
           <span><strong>{f.node.name}</strong><small>{f.node.file}:{f.node.start}</small></span>
-          <span className="bar"><i style={{ width: `${(f.reach / most) * 100}%` }} /></span>
-          <span className="reach">{many(f.reach, 'place')}</span>
-          <span className={f.tests ? 'cover' : 'cover none'}>{f.tests ? many(f.tests, 'test') : 'no test'}</span>
+          <span className="bar"><i style={{ width: `${f.score}%` }} /></span>
+          <span className="reach">{many(f.reach.places, 'place')}</span>
+          <span className={f.cover.nearest === null ? 'cover none' : 'cover'}>{cover(f)}</span>
         </button></li>
-      ))}</ol></>}
+      ))}</ol>
+      <p className="more"><button onClick={() => onPick(null)}>All {lines!.total} fault lines, with the reasons for each</button></p></>}
       <p className="note">{info.code} pieces of code and {many(info.tests, 'test')} read from {many(info.files, 'file')}.</p>
     </main>
   );

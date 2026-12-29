@@ -43,18 +43,6 @@ export class Graph {
     return seen;
   }
 
-  /** The code that most other code rests on: where a mistake would travel furthest. */
-  faults(limit: number): { node: Node; reach: number; tests: number }[] {
-    const quiet = new Set(['test', 'type', 'file']);
-    const direct = [...this.nodes.values()].filter((n) => !quiet.has(n.kind)).map((node) => ({ node, users: this.#usedBy.get(node.id)?.length ?? 0 }))
-      .filter((x) => x.users > 0).sort((a, b) => b.users - a.users || a.node.id.localeCompare(b.node.id)).slice(0, 80);
-    return direct.map(({ node }) => {
-      const kinds = this.impact([node.id]).slice(1).map((h) => this.nodes.get(h.id)!.kind);
-      const tests = kinds.filter((k) => k === 'test').length;
-      return { node, reach: kinds.length - tests, tests };
-    }).sort((a, b) => b.reach - a.reach || b.tests - a.tests).slice(0, limit);
-  }
-
   search(query: string, limit = 20): Node[] {
     const q = query.trim().toLowerCase();
     if (!q) return [];

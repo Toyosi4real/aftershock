@@ -8,6 +8,7 @@ You changed one function. What else could break, and which tests would tell you?
 - **Only the tests that matter.** You get the exact command to run them.
 - **Blind spots.** Changed code that no test reaches is called out first.
 - **What if?** Pick any function before you touch it and see where a mistake would travel.
+- **Fault lines.** Before anyone changes anything, a ranked list of where a change would be most dangerous, with the reasons shown.
 - **Made for coding agents too.** An agent can ask the same questions over MCP before and after it edits.
 
 Select any point to see how the change gets there, line by line.
@@ -33,6 +34,45 @@ The three misses share one cause: the Python tests that use `Session.url` build 
 
 I also improved Aftershock's rules using these projects, so expect more misses in code it has never seen.
 
+## Fault lines
+
+Some code is risky to touch before you have touched it: a lot rests on it, no test is near it, and it keeps changing. `fault-lines` ranks every function, method, class and constant by those three things. This is the top of the list for Tapedeck:
+
+```
+Fault lines in tapedeck: the 3 most dangerous of 303 pieces of code to change.
+score = (60% reach + 40% churn) × exposure, from 0 to 100. A rule of thumb for where to be careful, not a forecast of bugs.
+Churn is read from 26 commits over 3 days.
+
+  1.  60  ms  packages/dashboard/src/format.ts:3
+          written 3 days ago and changed once since, 11 places depend on it, no test reaches it
+          reach 0.70 (11 places, 0 tests)  churn 0.45 (2 changes, 2 in 90 days)  exposure 1.00 (no test)
+
+  2.  51  FAULT_NAMES  packages/client/src/faults.ts:89
+          written less than a day ago and not changed since, 9 places depend on it, no test reaches it
+          reach 0.65 (9 places, 0 tests)  churn 0.29 (1 change, 1 in 90 days)  exposure 1.00 (no test)
+
+  3.  50  ErrName  proxy/internal/tape/tape.go:138
+          written 3 days ago and not changed since, 34 places depend on it, a test may reach it, 3 steps away
+          reach 1.00 (34 places, 34 tests)  churn 0.28 (1 change, 1 in 90 days)  exposure 0.70 (possible test 3 steps away)
+```
+
+The score is never shown without its parts, and you can work it out again from them:
+
+- **Reach** is how much other code depends on it, the same count `what-if` gives. It is put on a scale where the widest reach in the project is 1, and the scale is logarithmic, so 40 places is not twice as bad as 20.
+- **Churn** is how often its own lines changed in Git. A change today counts 1 and half as much for every 90 days since. Ten recent changes count as 1, the most there is.
+- **Exposure** is how likely a mistake is to go unseen. It is 0.25 when a test uses the code directly, 0.15 more for each further step up to 0.7, and 1 when no test reaches it. A test that only may reach it counts as one step further away.
+
+In the map, choose **Fault lines** to see the list, with each score drawn as a bar split into reach and churn. Select an entry and its ring appears beside it.
+
+What it is not: a forecast of bugs. Nobody has checked these scores against real defects, the weights are my judgement, and the three parts are only things you can count. It cannot tell a careful test from one that merely runs the code, or a hard function from an easy one. Use it to decide where to read twice, not what to rewrite.
+
+How the history is read:
+
+- A change counts for the function whose lines it touched. Today's lines are followed back through each commit, so lines that moved and files that were renamed keep their history. A function moved to another file starts again.
+- A merged branch counts as one change, however many commits it had.
+- Two years are read, at most 4,000 commits. A shallow clone is read as far as it goes, and the output says that churn is undercounted.
+- With no commits at all, churn is left out and the score is reach × exposure.
+
 ## Start
 
 You need Node 24 or newer and Git. Python 3.9+ and Go are only needed for projects that use them.
@@ -52,9 +92,11 @@ node src/cli.ts check --base main --strict                  # a branch; exits wi
 node src/cli.ts what-if Store.update                        # an imagined change
 node src/cli.ts what-if Store.update Store.remove           # several at once
 node src/cli.ts check --json                                # the full report, for scripts
+node src/cli.ts fault-lines                                 # where a change is most dangerous
+node src/cli.ts fault-lines src/store.ts --limit 5          # in one file or folder; --json works here too
 ```
 
-`check` and `what-if` exit with 2 when something goes wrong, such as a name that matches nothing. If port 4242 is taken, start the map on another with `npm start -- --repo ~/code/my-project --port 4300`.
+Every command exits with 2 when something goes wrong, such as a name that matches nothing. If port 4242 is taken, start the map on another with `npm start -- --repo ~/code/my-project --port 4300`.
 
 For Claude Code:
 
@@ -62,7 +104,7 @@ For Claude Code:
 claude mcp add aftershock -- node /path/to/aftershock/src/cli.ts mcp --repo /path/to/my-project
 ```
 
-This adds three read-only tools: `check_changes`, `what_if` and `find_code`.
+This adds four read-only tools: `check_changes`, `what_if`, `find_code` and `fault_lines`. An agent can give `fault_lines` a file to ask what to be careful around before it edits there.
 
 ## How it works
 
@@ -77,6 +119,7 @@ It works offline, listens only on your own computer and never writes to your pro
 
 - It cannot see through network calls, generated code or names built while the program runs. Run every test before you release.
 - Changed settings, styles and data files are listed, not traced.
+- The fault line score is a rule of thumb. It has not been tested against real bugs the way test picking has.
 - JavaScript tests are run by file. Python and Go tests are run by name.
 - Python has no required types, so it follows fewer method calls there than in TypeScript or Go.
 
