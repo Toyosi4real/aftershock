@@ -40,3 +40,57 @@ export interface Report {
   untraced: string[];
   warnings: string[];
 }
+
+/** How often and how recently one piece of code changed, read from Git. Times are seconds since 1970. */
+export interface Churn {
+  /** Commits that touched its own lines, the one that wrote it included. */
+  changes: number;
+  /** The ones inside the recent window. */
+  recent: number;
+  /** Every change counts 1 on the day it lands and half as much for every 90 days since. */
+  weighted: number;
+  last: number | null;
+  /** When it was written, if that is inside the history that was read. */
+  born: number | null;
+}
+
+export interface History {
+  /** False when there is no Git history to read. Churn is then left out of the score. */
+  available: boolean;
+  commits: number;
+  /** A shallow clone hides older changes, so churn is undercounted. */
+  shallow: boolean;
+  /** The oldest commit that was read. */
+  since: number | null;
+  note: string;
+}
+
+export interface FaultLine {
+  id: string;
+  node: Node;
+  /** Place in the whole project, from 1. */
+  rank: number;
+  /** 0 to 100: (60% reach + 40% churn) × exposure. Just reach × exposure when there is no history. */
+  score: number;
+  /** Other code that depends on it, the tests that would notice, and the share of the score's scale that earns. */
+  reach: { places: number; tests: number; value: number };
+  /** Steps to the nearest test, or null when none reaches it. Exposure is 0.25 when a test uses it directly, 0.15 more for each further step up to 0.7, and 1 with no test. */
+  cover: { nearest: number | null; sure: boolean; exposure: number };
+  churn: Churn & { value: number };
+  /** The entry in one sentence. */
+  why: string;
+}
+
+export interface FaultLines {
+  name: string;
+  formula: string;
+  /** The window that "recent" means, in days. */
+  days: number;
+  history: History;
+  /** How many pieces of code were ranked, before any filter or limit. */
+  total: number;
+  /** How many match the filter, before the limit. */
+  matched: number;
+  lines: FaultLine[];
+  warnings: string[];
+}
