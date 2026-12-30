@@ -68,6 +68,19 @@ test('Python: follows imports, inheritance, attributes, return types and pytest 
   assert.equal(reached(await project.whatIf(['lib/src/shop/store.py#Store.close']))['Shop.__exit__'], '1');
 });
 
+test('Python: finds tests in a class inside a class, and code that uses the inner class', async (t) => {
+  const { project } = await repo(t, {
+    'shape.py': 'def area(n):\n    return n * n\n\nclass Shape:\n    class Size:\n        def of(self, n):\n            return area(n)\n\ndef measure():\n    return Shape.Size().of(2)\n',
+    'test_shape.py': 'from shape import area\n\nclass TestShape:\n    class TestArea:\n        def test_square(self):\n            assert area(2) == 4\n\n    class Helper:\n        def test_not_collected(self):\n            area(1)\n'
+  });
+  const area = await project.whatIf(['shape.py#area']);
+  assert.deepEqual(names(area, area.tests), ['TestShape.TestArea.test_square']);
+  assert.deepEqual(area.commands, ['python3 -m pytest test_shape.py::TestShape::TestArea::test_square']);
+  assert.equal(reached(area)['Shape.Size.of'], '1');
+  assert.equal(reached(area).measure, '2');
+  assert.equal(reached(await project.whatIf(['shape.py#Shape.Size'])).Shape, '1', 'whoever uses the outer class may rely on the inner one');
+});
+
 test('Go: follows packages, methods, generics, interfaces and init', async (t) => {
   const { project } = await repo(t, {
     'svc/go.mod': 'module example.com/svc\n\ngo 1.22\n',

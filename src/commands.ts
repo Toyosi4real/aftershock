@@ -38,7 +38,7 @@ export function commandsFor(root: string, tests: Node[]): string[] {
     if (t.file.endsWith('.py')) {
       const dir = home(root, t.file, ['pyproject.toml', 'pytest.ini', 'setup.py', 'setup.cfg', 'tox.ini']);
       const own = ['.venv/bin/python', 'venv/bin/python'].find((f) => fs.existsSync(path.join(root, dir, f)));
-      add(dir, `${own ?? 'python3'} -m pytest`, `${path.posix.relative(dir, t.file)}::${t.name.replace('.', '::')}`);
+      add(dir, `${own ?? 'python3'} -m pytest`, `${path.posix.relative(dir, t.file)}::${t.name.replaceAll('.', '::')}`);
     } else if (t.file.endsWith('.go')) {
       const dir = home(root, t.file, ['go.mod']);
       const folder = path.posix.relative(dir, path.posix.dirname(t.file));

@@ -112,26 +112,7 @@ class Reader:
                     self.fixtures.setdefault(file, {})[node.name] = ident
                 pending.append((ident, None, [node]))
             elif isinstance(node, ast.ClassDef):
-                members = [m for m in node.body if isinstance(m, FUNCS)]
-                shell = ast.ClassDef(name=node.name, bases=node.bases, keywords=node.keywords, decorator_list=node.decorator_list, type_params=[],
-                                     body=[m for m in node.body if not isinstance(m, FUNCS)])
-                ident = self.add(module, node, node.name, "class", [shell])
-                info = self.classes[ident] = {"methods": {}, "bases": node.bases, "module": module, "attrs": {}, "members": members, "id": ident}
-                module.scope[node.name] = ("class", ident)
-                pending.append((ident, ident, [shell]))
-                for m in members:
-                    test = is_test and m.name.startswith("test") and (node.name.startswith("Test") or any("TestCase" in ast.dump(b) for b in node.bases))
-                    mid = self.add(module, m, "%s.%s" % (node.name, m.name), "test" if test else "method", [m])
-                    info["methods"].setdefault(m.name, mid)
-                    self.methods.setdefault(m.name, []).append(mid)
-                    self.returns[mid] = (module, m.returns)
-                    if any(is_fixture(d) for d in m.decorator_list):
-                        self.fixtures.setdefault(file, {})[m.name] = mid
-                    pending.append((mid, ident, [m]))
-                    if m.name in ("__init__", "__new__", "__post_init__", "setUp", "setup_method", "__enter__"):
-                        self.link(ident, mid, m.lineno)
-                    if test:
-                        self.link(mid, ident, m.lineno)
+                module.scope[node.name] = ("class", self.declare_class(module, node, "", is_test, pending))
             elif isinstance(node, (ast.Assign, ast.AnnAssign)):
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
                 names = [n.id for t in targets for n in ast.walk(t) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)]
@@ -164,6 +145,37 @@ class Reader:
             if isinstance(first, FUNCS) and (first.name.startswith("pytest_") or any(is_fixture(d) for d in first.decorator_list)):
                 self.link(whole, ident, first.lineno, False)
         self.todo.extend((module, i, c, b) for i, c, b in pending)
+
+    def declare_class(self, module, node, prefix, is_test, pending):
+        """A class, its methods, and the classes inside it, which pytest also searches for tests."""
+        name = prefix + node.name
+        members = [m for m in node.body if isinstance(m, FUNCS)]
+        shell = ast.ClassDef(name=node.name, bases=node.bases, keywords=node.keywords, decorator_list=node.decorator_list, type_params=[],
+                             body=[m for m in node.body if not isinstance(m, FUNCS + (ast.ClassDef,))])
+        ident = self.add(module, node, name, "class", [shell])
+        info = self.classes[ident] = {"methods": {}, "bases": node.bases, "module": module, "attrs": {}, "members": members, "id": ident}
+        pending.append((ident, ident, [shell]))
+        is_test = is_test and (node.name.startswith("Test") or any("TestCase" in ast.dump(b) for b in node.bases))
+        for m in members:
+            test = is_test and m.name.startswith("test")
+            mid = self.add(module, m, "%s.%s" % (name, m.name), "test" if test else "method", [m])
+            info["methods"].setdefault(m.name, mid)
+            self.methods.setdefault(m.name, []).append(mid)
+            self.returns[mid] = (module, m.returns)
+            if any(is_fixture(d) for d in m.decorator_list):
+                self.fixtures.setdefault(module.file, {})[m.name] = mid
+            pending.append((mid, ident, [m]))
+            if m.name in ("__init__", "__new__", "__post_init__", "setUp", "setup_method", "__enter__"):
+                self.link(ident, mid, m.lineno)
+            if test:
+                self.link(mid, ident, m.lineno)
+        for inner in node.body:
+            if isinstance(inner, ast.ClassDef):
+                inside = self.declare_class(module, inner, name + ".", is_test, pending)
+                info["attrs"][inner.name] = ("class", inside)
+                # Whoever uses the outer class may be relying on the one inside it.
+                self.link(ident, inside, inner.lineno)
+        return ident
 
     def find_attrs(self, cls):
         """`self.x = Thing()` anywhere in a class tells us what `self.x` is."""
