@@ -122,8 +122,13 @@ test('a file with a mistake becomes a warning, and the rest is still read', asyn
   const { project } = await repo(t, { 'a.py': 'def broken(:\n', 'b.py': 'def fine():\n    pass\n', 'c.go': 'package c\nfunc (\n', 'd.ts': 'export function half( {\n' });
   const facts = await project.facts();
   assert.ok(facts.nodes.some((n) => n.id === 'b.py#fine'));
-  assert.equal(facts.warnings.length, 2);
+  assert.equal(facts.warnings.length, 3);
   assert.match(facts.warnings.join(), /a\.py could not be read.*c\.go could not be read/s);
+  // TypeScript's parser carries on, so the file is read, but the report says not to trust it.
+  assert.ok(facts.warnings.includes("d.ts has a mistake on line 2 and may be read wrongly: '}' expected."), facts.warnings.join());
+  assert.ok(facts.nodes.some((n) => n.id === 'd.ts#half'));
+  const flow = await repo(t, { 'typed.js': 'export function typed(n: number): number { return n; }\n' });
+  assert.deepEqual((await flow.project.facts()).warnings, [], 'types written in a JavaScript file are not a mistake worth a warning');
 });
 
 test('a language reader that fails always says why', async () => {

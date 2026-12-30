@@ -203,7 +203,13 @@ export function readTypeScript(root: string, files: string[]): Facts {
     for (const s of source.statements) if (!ts.isImportDeclaration(s)) walk(s, fileId);
     for (const [id, words] of own) byId.get(id)!.hash = createHash('sha1').update(words.join('\u0001')).digest('hex').slice(0, 16);
   }
-  return { nodes, edges: [...edges.values()], warnings: [], mentions };
+  // The parser carries on past a mistake, but what it makes of the rest of the file is a guess.
+  // Messages 8000 to 8999 are about TypeScript written in a JavaScript file, which reads well enough.
+  const warnings = sources.flatMap(({ file, source }) => {
+    const mistake = program.getSyntacticDiagnostics(source).find((d) => d.code < 8000 || d.code > 8999);
+    return mistake ? [`${file} has a mistake on line ${source.getLineAndCharacterOfPosition(mistake.start ?? 0).line + 1} and may be read wrongly: ${ts.flattenDiagnosticMessageText(mistake.messageText, ' ')}`] : [];
+  });
+  return { nodes, edges: [...edges.values()], warnings, mentions };
 }
 
 /**
