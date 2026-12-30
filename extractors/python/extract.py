@@ -12,6 +12,8 @@ import sys
 FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
 TEST_FILE = re.compile(r"(^|/)(test_[^/]*|[^/]*_test)\.py$")
 IMPLICIT = re.compile(r"__\w+__$|(setUp|tearDown)(Class)?$|(setup|teardown)_(class|method)$")
+# Django keeps the tests of an app in tests.py. Only what derives from a TestCase counts there, because pytest does not look in it by itself.
+CASE_FILE = re.compile(r"(^|/)tests\.py$")
 MAX_GUESSES = 3
 
 
@@ -163,7 +165,8 @@ class Reader:
         ident = self.add(module, node, name, "class", [shell])
         info = self.classes[ident] = {"methods": {}, "bases": node.bases, "module": module, "attrs": {}, "members": members, "id": ident}
         pending.append((ident, ident, [shell]))
-        is_test = is_test and (node.name.startswith("Test") or any("TestCase" in ast.dump(b) for b in node.bases))
+        case = any("TestCase" in ast.dump(b) for b in node.bases)
+        is_test = is_test and (node.name.startswith("Test") or case) or case and bool(CASE_FILE.search(module.file))
         for m in members:
             test = is_test and m.name.startswith("test")
             mid = self.add(module, m, "%s.%s" % (name, m.name), "test" if test else "method", [m])

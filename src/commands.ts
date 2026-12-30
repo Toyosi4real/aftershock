@@ -51,17 +51,20 @@ function runner(root: string, dir: string): string {
 
 const read = (file: string): string => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
 
-/** Whether these tests can run with the `unittest` that comes with Python, in a project that never mentions pytest. */
-function plainUnittest(root: string, dir: string, tests: Node[]): boolean {
-  for (const at of new Set([dir, '.'])) {
+/** Whether a Python project's files say anywhere that it uses pytest. */
+function usesPytest(root: string, dir: string): boolean {
+  return [...new Set([dir, '.'])].some((at) => {
     const folder = path.join(root, at);
     const names = fs.readdirSync(folder);
-    if (names.some((n) => n === 'pytest.ini' || n === 'conftest.py')) return false;
-    if (names.some((n) => /^(pyproject\.toml|setup\.(py|cfg)|tox\.ini|Pipfile|.*requirements.*\.(txt|in))$/.test(n) && /pytest/.test(read(path.join(folder, n))))) return false;
-    if (['.venv', 'venv'].some((v) => fs.existsSync(path.join(folder, v, 'bin/pytest')))) return false;
-  }
-  // Tests outside a class, or in a class that is not a TestCase, are only found by pytest.
-  return [...new Set(tests.map((t) => t.file))].every((f) => { const text = read(path.join(root, f)); return /\bunittest\b/.test(text) && !/\bpytest\b/.test(text); })
+    return names.some((n) => n === 'pytest.ini' || n === 'conftest.py')
+      || names.some((n) => /^(pyproject\.toml|setup\.(py|cfg)|tox\.ini|Pipfile|.*requirements.*\.(txt|in))$/.test(n) && /pytest/.test(read(path.join(folder, n))))
+      || ['.venv', 'venv'].some((v) => fs.existsSync(path.join(folder, v, 'bin/pytest')));
+  });
+}
+
+/** Whether these are all methods of a `TestCase`. Tests outside a class are only found by pytest. */
+function writtenForUnittest(root: string, tests: Node[]): boolean {
+  return [...new Set(tests.map((t) => t.file))].every((f) => { const text = read(path.join(root, f)); return /\bunittest\b|\bdjango\.test\b/.test(text) && !/\bpytest\b/.test(text); })
     && tests.every((t) => /^\w+\.\w+$/.test(t.name) && /^[\w/]+\.py$/.test(t.file));
 }
 
@@ -85,7 +88,7 @@ export function commandsFor(root: string, tests: Node[]): string[] {
   const python = new Map<string, Node[]>();
   for (const t of tests) {
     if (t.file.endsWith('.py')) {
-      const dir = home(root, t.file, ['pyproject.toml', 'pytest.ini', 'setup.py', 'setup.cfg', 'tox.ini']);
+      const dir = home(root, t.file, ['pyproject.toml', 'pytest.ini', 'setup.py', 'setup.cfg', 'tox.ini', 'manage.py']);
       python.set(dir, [...(python.get(dir) ?? []), t]);
     } else if (t.file.endsWith('.go')) {
       const dir = home(root, t.file, ['go.mod']);
@@ -100,15 +103,19 @@ export function commandsFor(root: string, tests: Node[]): string[] {
   }
   for (const [dir, list] of python) {
     const own = ['.venv/bin/python', 'venv/bin/python'].find((f) => fs.existsSync(path.join(root, dir, f))) ?? 'python3';
-    const unittest = plainUnittest(root, dir, list);
+    const unittest = !usesPytest(root, dir) && writtenForUnittest(root, list);
+    const django = unittest && fs.existsSync(path.join(root, dir, 'manage.py'));
     for (const t of list) {
       if (!unittest) { add(dir, `${own} -m pytest`, `${path.posix.relative(dir, t.file)}::${t.name.replaceAll('.', '::')}`); continue; }
+      const dotted = `${path.posix.relative(dir, t.file).slice(0, -3).replaceAll('/', '.')}.${t.name}`;
+      // Django has to load its settings and make a test database first.
+      if (django) { add(dir, `${own} manage.py test`, dotted); continue; }
       const top = packageRoot(root, t.file);
       const from = path.posix.relative(dir, top);
       const name = `${path.posix.relative(top, t.file).slice(0, -3).replaceAll('/', '.')}.${t.name}`;
       // A test folder that is not a package can only import the files beside it when unittest starts there.
       if (from && !from.startsWith('..')) add(dir, `${own} -m unittest discover -s ${quote(from)} -p '*.py'`, `-k*${name}`);
-      else add(dir, `${own} -m unittest`, `${path.posix.relative(dir, t.file).slice(0, -3).replaceAll('/', '.')}.${t.name}`);
+      else add(dir, `${own} -m unittest`, dotted);
     }
   }
   return [

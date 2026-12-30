@@ -91,3 +91,17 @@ test('Python tests written for unittest run without pytest, where nothing says t
   assert.equal((await picked()).at(-1), 'python3 -m pytest test_top.py::AddTest::test_one');
   assert.ok((await picked()).every((c) => c.includes('pytest')), 'the top of the project speaks for its folders');
 });
+
+test('Django tests are found in tests.py and run through manage.py', async (t) => {
+  const FILES = {
+    'site/manage.py': 'import sys\nprint("ran", *sys.argv[1:])\n',
+    'site/shop/__init__.py': '', 'site/shop/price.py': 'def tax(n):\n    return n * 2\n',
+    'site/shop/tests.py': 'from django.test import TestCase\nfrom .price import tax\n\nclass TaxTest(TestCase):\n    def test_tax(self):\n        self.assertEqual(tax(1), 2)\n\nclass TestNothing:\n    def test_not_collected(self):\n        tax(1)\n'
+  };
+  const { root, project, write } = await repo(t, FILES);
+  const picked = async () => (await project.whatIf(['site/shop/price.py#tax'])).commands;
+  assert.deepEqual(await picked(), ['(cd site && python3 manage.py test shop.tests.TaxTest.test_tax)']);
+  assert.equal(spawnSync((await picked())[0]!, { cwd: root, shell: true, encoding: 'utf8' }).stdout, 'ran test shop.tests.TaxTest.test_tax\n');
+  await write({ 'site/pytest.ini': '[pytest]\nDJANGO_SETTINGS_MODULE = site.settings\n' });
+  assert.deepEqual(await picked(), ['(cd site && python3 -m pytest shop/tests.py::TaxTest::test_tax)']);
+});
