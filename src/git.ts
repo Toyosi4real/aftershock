@@ -8,7 +8,11 @@ const run = promisify(execFile);
 
 /** Read-only Git, with the repository's own hooks and helpers switched off. */
 export async function git(root: string, ...args: string[]): Promise<string> {
-  const { stdout } = await run('git', ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotePath=false', '--no-optional-locks', '-C', root, ...args], { maxBuffer: 1 << 28 });
+  return gitWith({}, root, ...args);
+}
+
+async function gitWith(env: NodeJS.ProcessEnv, root: string, ...args: string[]): Promise<string> {
+  const { stdout } = await run('git', ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotePath=false', '--no-optional-locks', '-C', root, ...args], { maxBuffer: 1 << 28, env: { ...process.env, ...env } });
   return stdout;
 }
 
@@ -52,11 +56,12 @@ export async function changedFiles(root: string, commit: string): Promise<string
 export async function withSnapshot<T>(root: string, commit: string, use: (folder: string) => Promise<T>): Promise<T> {
   const folder = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'aftershock-')));
   try {
-    const tar = path.join(folder, 'base.tar');
     const out = path.join(folder, 'files');
     await fs.mkdir(out);
-    await git(root, 'archive', '--format=tar', '-o', tar, commit);
-    await run('tar', ['-xf', tar, '-C', out]);
+    // Not "git archive", which leaves out files marked export-ignore. Their code would then look brand new.
+    const index = { GIT_INDEX_FILE: path.join(folder, 'index') };
+    await gitWith(index, root, 'read-tree', commit);
+    await gitWith(index, root, 'checkout-index', '--all', `--prefix=${out}${path.sep}`);
     return await use(out);
   } finally {
     await fs.rm(folder, { recursive: true, force: true });

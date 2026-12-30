@@ -74,6 +74,14 @@ test('compares with any commit, sees new files, and never touches the working fo
   await assert.rejects(project.compare('--output=x'), /does not know/);
 });
 
+test('files that Git leaves out of archives are still compared', async (t) => {
+  const { project, write } = await repo(t, { ...SMALL, '.gitattributes': '*.test.ts export-ignore\nb.ts export-subst\n', 'b.ts': `${SMALL['b.ts']}export const made = '$Format:%H$';\n` });
+  await write({ 'a.test.ts': `${SMALL['a.test.ts']}// A comment.\n`, 'b.ts': `// Another.\n${SMALL['b.ts']}export const made = '$Format:%H$';\n` });
+  assert.deepEqual((await project.compare()).changes, []);
+  await write({ 'a.test.ts': SMALL['a.test.ts'].replace("test('nothing', () => {});\n", '') });
+  assert.deepEqual((await project.compare()).changes.map((c) => `${c.kind} ${c.node.name}`), ['removed nothing']);
+});
+
 test('works before the first commit', async (t) => {
   const { root, project } = await repo(t, SMALL);
   git(root, 'update-ref', '-d', 'HEAD');
