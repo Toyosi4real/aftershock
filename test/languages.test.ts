@@ -121,6 +121,19 @@ test('Go: follows packages, methods, generics, interfaces and init', async (t) =
   assert.deepEqual((await project.whatIf(['svc/shop/disk.go#fill'])).tests.length, 2, 'init runs before every test in the package');
 });
 
+test('methods a library calls by itself are followed, even when the project also calls them by name', async (t) => {
+  const { project } = await repo(t, {
+    'go.mod': 'module x\n',
+    'color.go': 'package x\n\nimport "fmt"\n\ntype Color int\n\nfunc (c Color) String() string { return "red" }\n\nfunc (c Color) Set(a, b, d int) {}\n\nfunc Paint() string { return fmt.Sprint(Color(1)) }\n\nfunc direct(c Color) string { c.Set(1, 2, 3); return c.String() }\n',
+    'money.py': 'class Money:\n    def __str__(self):\n        return "1"\n\n    def plain(self):\n        return 1\n\ndef show():\n    return "%s" % Money()\n\ndef direct(m: Money):\n    return m.__str__() + m.plain()\n',
+    'money.ts': 'export class Money {\n  toJSON() { return 1; }\n  plain() { return 1; }\n}\nexport const show = () => JSON.stringify(new Money());\nexport const direct = (m: Money) => m.toJSON() + m.plain();\n'
+  });
+  assert.equal(reached(await project.whatIf(['color.go#Color.String'])).Paint, '2?');
+  assert.equal(reached(await project.whatIf(['money.py#Money.__str__'])).show, '2?');
+  assert.equal(reached(await project.whatIf(['money.ts#Money.toJSON'])).show, '2?');
+  for (const [id, user] of [['color.go#Color.Set', 'Paint'], ['money.py#Money.plain', 'show'], ['money.ts#Money.plain', 'show']] as const) assert.equal(reached(await project.whatIf([id]))[user], undefined, id);
+});
+
 test('a file with a mistake becomes a warning, and the rest is still read', async (t) => {
   const { project } = await repo(t, { 'a.py': 'def broken(:\n', 'b.py': 'def fine():\n    pass\n', 'c.go': 'package c\nfunc (\n', 'd.ts': 'export function half( {\n' });
   const facts = await project.facts();

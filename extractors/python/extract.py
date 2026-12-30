@@ -11,6 +11,7 @@ import sys
 
 FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
 TEST_FILE = re.compile(r"(^|/)(test_[^/]*|[^/]*_test)\.py$")
+IMPLICIT = re.compile(r"__\w+__$|(setUp|tearDown)(Class)?$|(setup|teardown)_(class|method)$")
 MAX_GUESSES = 3
 
 
@@ -167,6 +168,9 @@ class Reader:
             pending.append((mid, ident, [m]))
             if m.name in ("__init__", "__new__", "__post_init__", "setUp", "setup_method", "__enter__"):
                 self.link(ident, mid, m.lineno)
+            elif IMPLICIT.match(m.name):
+                # Printing, comparing or cleaning up calls these unasked, even when a line elsewhere also names them.
+                self.link(ident, mid, m.lineno, False)
             if test:
                 self.link(mid, ident, m.lineno)
         for inner in node.body:

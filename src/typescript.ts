@@ -6,6 +6,8 @@ import type { Edge, Facts, Kind, Mention, Node } from './types.ts';
 const TEST_CALLS = new Set(['test', 'it']);
 const GROUP_CALLS = new Set(['describe', 'suite']);
 const TEST_FILE = /(\.|-|_)(test|spec)\.[cm]?[jt]sx?$|(^|\/)(__tests__|tests?)\//;
+/** Methods that turning a value into text, JSON or a list calls without naming them. */
+const IMPLICIT = /^(toString|toJSON|valueOf|then|\[Symbol\.\w+\])$/;
 
 const OPTIONS: ts.CompilerOptions = {
   allowJs: true, noEmit: true, skipLibCheck: true, allowImportingTsExtensions: true, resolveJsonModule: true,
@@ -189,6 +191,8 @@ export function readTypeScript(root: string, files: string[]): Facts {
         const to = owners.get(member);
         if (!to) continue;
         const line = lineOf(member.getStart(source));
+        // The language calls these by itself, even when a line elsewhere also names them.
+        if (member.name && IMPLICIT.test(member.name.getText(source))) link(id, to, line, false);
         if (ts.isConstructorDeclaration(member)) { link(id, to, line, true); continue; }
         for (const parent of parents) for (const d of parent.getProperty(member.name!.getText(source))?.declarations ?? []) {
           const from = owners.get(d);

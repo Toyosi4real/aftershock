@@ -66,6 +66,16 @@ type reader struct {
 
 var testName = regexp.MustCompile(`^(Test|Fuzz|Benchmark|Example)([^a-z]|$)`)
 
+// outside lists methods the standard library calls through interfaces of its own, by how many values each takes and gives back.
+// Printing a value calls String and sorting it calls Less, though no line of the project says so.
+var outside = map[string][2]int{
+	"String": {0, 1}, "GoString": {0, 1}, "Error": {0, 1}, "Format": {2, 0}, "Unwrap": {0, 1}, "Is": {1, 1}, "As": {1, 1},
+	"MarshalJSON": {0, 2}, "UnmarshalJSON": {1, 1}, "MarshalText": {0, 2}, "UnmarshalText": {1, 1}, "MarshalBinary": {0, 2}, "UnmarshalBinary": {1, 1},
+	"Read": {1, 2}, "Write": {1, 2}, "Close": {0, 1}, "Seek": {2, 2}, "ReadAt": {2, 2}, "WriteAt": {2, 2}, "ReadFrom": {1, 2}, "WriteTo": {1, 2},
+	"ServeHTTP": {2, 0}, "RoundTrip": {1, 2}, "Flush": {0, 0}, "Len": {0, 1}, "Less": {2, 1}, "Swap": {2, 0}, "Push": {1, 0}, "Pop": {0, 1},
+	"Scan": {1, 1}, "Value": {0, 2}, "Set": {1, 1},
+}
+
 func main() {
 	var ask struct {
 		Root  string
@@ -356,6 +366,13 @@ func (r *reader) uses(p *pack) {
 						if n.File == u.name && n.Start == r.fset.Position(d.Pos()).Line && n.Kind != "file" {
 							id = n.ID
 						}
+					}
+				}
+				if f, ok := p.info.Defs[d.Name].(*types.Func); ok && d.Recv != nil && len(d.Recv.List) > 0 {
+					sig := f.Type().(*types.Signature)
+					if n, ok := outside[d.Name.Name]; ok && n == [2]int{sig.Params().Len(), sig.Results().Len()} {
+						// Whoever holds the type may hand it to the library, even when the method is also called by name.
+						r.link(r.owner[p.types.Scope().Lookup(receiver(d.Recv.List[0].Type))], id, d.Pos(), false)
 					}
 				}
 				if d.Name.Name == "init" && d.Recv == nil || d.Name.Name == "TestMain" {
