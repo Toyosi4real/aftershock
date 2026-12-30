@@ -21,18 +21,18 @@ To find out, [a script](experiment/break.ts) breaks one real function at a time,
 
 | Code | Language | Functions broken | Failing tests predicted | Tests picked |
 |---|---|---|---|---|
-| Tapedeck | Go | 32 | 171 of 171 | 66% |
-| Tapedeck | Python | 16 | 75 of 78 | 95% |
-| Tapedeck | TypeScript | 21 | 60 of 60 | 30% |
-| Switchyard | TypeScript | 28 | 370 of 370 | 70% |
-| PatchBench | TypeScript | 15 | 36 of 36 | 9% |
-| Aftershock | TypeScript | 29 | 240 of 240 | 80% |
+| Tapedeck | Go | 33 | 534 of 534 | 58% |
+| Tapedeck | Python | 23 | 218 of 229 | 88% |
+| Tapedeck | TypeScript | 21 | 101 of 101 | 21% |
+| Switchyard | TypeScript | 33 | 642 of 642 | 38% |
+| PatchBench | TypeScript | 23 | 155 of 155 | 12% |
+| Aftershock | TypeScript | 31 | 658 of 658 | 69% |
 
-Across all of them it predicted **952 of 955** failures while picking 54% of the tests. It saves most when tests are small and separate, and least when most tests start the whole app. The table counts only functions whose break made a test fail. Another 69 broke without any test noticing. PatchBench's 132 task tests are left out, because they are meant to fail until a model solves the task.
+Across all of them it predicted **2,308 of 2,319** failures while picking 44% of the tests. It saves most when tests are small and separate, and least when most tests start the whole app. The table counts only functions whose break made a test fail. Another 47 broke without any test noticing, and 12 were skipped because the script could not break them cleanly. PatchBench's 132 task tests are left out, because they are meant to fail until a model solves the task.
 
-The three misses share one cause: the Python tests that use `Session.url` build their code as text while they run, which Aftershock cannot follow.
+The 11 misses share one cause: Tapedeck's Python plugin tests build their code as text while they run, which Aftershock cannot follow.
 
-I also improved Aftershock's rules using these projects, so expect more misses in code it has never seen.
+I also improved Aftershock's rules using these projects. An earlier run of this script missed 22 more failures in PatchBench and Switchyard, and the rules that catch them were written after seeing them. So expect more misses in code it has never seen.
 
 ## Fault lines
 
