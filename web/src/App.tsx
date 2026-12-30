@@ -18,6 +18,8 @@ export function App() {
   const [lines, setLines] = useState<FaultLines | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
   const [error, setError] = useState('');
+  // Kept apart from other errors, because this one ends by itself when Aftershock is started again.
+  const [lost, setLost] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
   const [pointed, setPointed] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
@@ -41,7 +43,7 @@ export function App() {
   }, []);
   // Follow the files on disk, so the map moves as code is edited.
   useEffect(() => {
-    const look = (): void => { if (!document.hidden) api.version().then((v) => setVersion(v.version), (e: Error) => setError(e.message)); };
+    const look = (): void => { if (!document.hidden) api.version().then((v) => { setVersion(v.version); setLost(''); }, (e: Error) => setLost(e.message)); };
     look();
     const timer = setInterval(look, 2500);
     return () => clearInterval(timer);
@@ -88,12 +90,12 @@ export function App() {
           </label>
         )}
       </header>
-      {error && <p className="error" role="alert">{error}</p>}
+      {(lost || error) && <p className="error" role="alert">{lost || error}</p>}
       {report && (ranking ? lines !== null : !calm) && <Quake report={report} selected={selected} pointed={pointed} onPoint={setPointed} onSelect={setSelected} />}
       {ranking && lines && <Lines all={lines} at={chosen} onPick={(id) => go({ lines: id })} onOpen={(id) => go({ ids: [id] })} />}
       {report && !calm && !ranking && <Findings report={report} selected={selected} onPoint={setPointed} onSelect={setSelected} />}
       {report && calm && info && <Calm info={info} lines={lines} since={since ?? 'HEAD'} untraced={report.untraced} onPick={(id) => go({ lines: id })} />}
-      {(ranking ? !lines : !report) && !error && <p className="loading">Reading the code...</p>}
+      {(ranking ? !lines : !report) && !error && !lost && <p className="loading">Reading the code...</p>}
       {report && selected && report.nodes[selected] && <Detail report={report} id={selected} onSelect={setSelected} onWhatIf={(id) => go({ ids: [id] })} onClose={() => setSelected(null)} />}
       {searching && <Search onPick={(id) => go({ ids: [id] })} onClose={() => setSearching(false)} />}
     </div>
