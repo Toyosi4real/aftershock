@@ -12,15 +12,38 @@ function home(root: string, file: string, markers: string[]): string {
   }
 }
 
+const ALONE = /^--(experimental-(strip|transform)-types|experimental-test-module-mocks|enable-source-maps|no-warnings|((import|require|loader|experimental-loader|env-file|env-file-if-exists|conditions|test-timeout|test-concurrency)=\S+))$/;
+const WITH_VALUE = /^(--import|--require|-r|--loader|--experimental-loader|--env-file|--env-file-if-exists|--conditions|-C)$/;
+
+/**
+ * The options a package's own test script gives Node to make its tests load at all, such as `--import tsx`.
+ * Without them the picked tests could fail for a reason that has nothing to do with the change.
+ */
+function nodeFlags(packageJson: string): string {
+  let script: unknown;
+  try { script = (JSON.parse(packageJson) as { scripts?: { test?: unknown } }).scripts?.test; } catch { return ''; }
+  const words = typeof script === 'string' ? script.split(/&&|\|\||;/).map((part) => part.trim().split(/\s+/)).find((w) => w[0] === 'node' && w.includes('--test')) : undefined;
+  if (!words) return '';
+  const kept: string[] = [];
+  for (let i = 1; i < words.length; i++) {
+    if (ALONE.test(words[i]!)) kept.push(words[i]!);
+    else if (WITH_VALUE.test(words[i]!) && i + 1 < words.length) kept.push(words[i]!, words[++i]!);
+  }
+  return kept.map((w) => ` ${w}`).join('');
+}
+
 /** The test runner a package names, or the one its workspace names further up, where shared tools are usually installed. */
 function runner(root: string, dir: string): string {
+  let flags = '';
   for (let at = dir; ; at = path.dirname(at)) {
     try {
       const text = fs.readFileSync(path.join(root, at, 'package.json'), 'utf8');
       if (/"vitest"/.test(text)) return 'npx vitest run';
       if (/"jest"/.test(text)) return 'npx jest';
+      // Relative paths in the script are right only in the folder the script belongs to.
+      if (at === dir) flags = nodeFlags(text);
     } catch { /* no package.json */ }
-    if (at === '.') return 'node --test';
+    if (at === '.') return `node --test${flags}`;
   }
 }
 

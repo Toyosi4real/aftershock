@@ -43,3 +43,24 @@ test('a package in a workspace uses the test runner installed at the top', async
   const tests = (await project.facts()).nodes.filter((n) => n.kind === 'test');
   assert.deepEqual(commandsFor(root, tests).sort(), ['(cd packages/app && npx vitest run test/app.test.ts)', '(cd packages/old && npx jest old.test.js)', 'npx vitest run tools/plain.test.ts']);
 });
+
+test('Node tests are run with the options the package\'s own test script needs to load them', async (t) => {
+  const TEST = "import { test } from 'node:test';\ntest('adds', () => {});\n";
+  const { root, project } = await repo(t, {
+    'package.json': JSON.stringify({ scripts: { test: "tsc && node --import tsx --test --test-timeout=60000 --test-name-pattern slow --watch 'test/*.test.ts'" } }),
+    'test/app.test.ts': TEST,
+    'old/package.json': JSON.stringify({ scripts: { test: 'node -r ./setup.js --env-file=.env --test' } }),
+    'old/app.test.js': TEST,
+    'bare/package.json': '{ "scripts": { "test": "node scripts/check.js" } }',
+    'bare/app.test.js': TEST,
+    'broken/package.json': '{ "scripts": ',
+    'broken/app.test.js': TEST
+  });
+  const tests = (await project.facts()).nodes.filter((n) => n.kind === 'test');
+  assert.deepEqual(commandsFor(root, tests).sort(), [
+    '(cd bare && node --test app.test.js)',
+    '(cd broken && node --test app.test.js)',
+    '(cd old && node --test -r ./setup.js --env-file=.env app.test.js)',
+    'node --test --import tsx --test-timeout=60000 test/app.test.ts'
+  ]);
+});
