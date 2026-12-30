@@ -25,11 +25,26 @@ Options
   --limit <number>   How many fault lines to list (default: 15)
   --port <number>    Port for "open" (default: 4242)`;
 
+const EXAMPLES: Record<string, string> = { '--repo': '--repo ~/code/my-project', '--base': '--base main', '--port': '--port 4300', '--limit': '--limit 5' };
+
+function readArgs() {
+  try {
+    return parseArgs({
+      allowPositionals: true,
+      options: { repo: { type: 'string', default: '.' }, base: { type: 'string', default: 'HEAD' }, port: { type: 'string', default: '4242' }, limit: { type: 'string', default: '15' }, json: { type: 'boolean' }, strict: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } }
+    });
+  } catch (error) {
+    // Node's own words here are about how to escape a dash, which is rarely the problem.
+    const { code, message } = error as NodeJS.ErrnoException;
+    const option = /'(-[^' ]*)/.exec(message)?.[1];
+    if (code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION' && option) throw new Error(`Unknown option "${option}". Try --help`);
+    if (code === 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE' && option) throw new Error(/argument missing/.test(message) ? `${option} needs a value, for example: ${EXAMPLES[option] ?? `${option} <value>`}` : `${option} does not take a value`);
+    throw error;
+  }
+}
+
 async function main(): Promise<void> {
-  const { values, positionals } = parseArgs({
-    allowPositionals: true,
-    options: { repo: { type: 'string', default: '.' }, base: { type: 'string', default: 'HEAD' }, port: { type: 'string', default: '4242' }, limit: { type: 'string', default: '15' }, json: { type: 'boolean' }, strict: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } }
-  });
+  const { values, positionals } = readArgs();
   const [command = 'check', ...names] = positionals;
   const name = names[0];
   if (values.help) return console.log(HELP);

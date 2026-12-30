@@ -132,6 +132,10 @@ test('the command line answers, and --strict fails when changed code has no test
   assert.equal(typo.status, 2);
   assert.match(typo.stderr, /Unknown command "chek"/);
   assert.match(run('what-if').stderr, /Say what would change/);
+  const wrong = run('check', '--stict');
+  assert.deepEqual([wrong.status, wrong.stderr], [2, 'Unknown option "--stict". Try --help\n']);
+  assert.equal(run('check', '--base').stderr, '--base needs a value, for example: --base main\n');
+  assert.equal(run('check', '--json=yes').stderr, '--json does not take a value\n');
   assert.match(run('check', 'main').stderr, /"check" does not take "main"\. To compare with a commit or branch, use --base main/);
   const where = (folder: string) => spawnSync(process.execPath, [CLI, '--repo', folder], { encoding: 'utf8' }).stderr;
   assert.match(where(path.join(root, 'missing')), /There is no folder at .*missing/);
