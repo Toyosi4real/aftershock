@@ -175,7 +175,11 @@ export function readTypeScript(root: string, files: string[]): Facts {
       else if (children.length === 0 && node.kind !== ts.SyntaxKind.SemicolonToken) own.get(owner)!.push(node.getText(source));
       // So is a comma after the last item of a list.
       const trailing = node.kind === ts.SyntaxKind.SyntaxList && children.at(-1)?.kind === ts.SyntaxKind.CommaToken && children.at(-2)?.kind !== ts.SyntaxKind.OmittedExpression;
-      for (const c of trailing ? children.slice(0, -1) : children) walk(c, owner);
+      // And so are the brackets around the one plain parameter of an arrow function: `(x) => x` is `x => x`.
+      const bare = ts.isArrowFunction(node) && !node.type && !node.typeParameters && node.parameters.length === 1 && lone(node.parameters[0]!);
+      for (const c of trailing ? children.slice(0, -1) : children) {
+        if (!(bare && (c.kind === ts.SyntaxKind.OpenParenToken || c.kind === ts.SyntaxKind.CloseParenToken))) walk(c, owner);
+      }
       if (ts.isClassDeclaration(node)) overrides(node, owner);
     };
     /** A call through a base class or interface may land in this class, so the general member depends on this one. */
@@ -233,6 +237,11 @@ function aliases(root: string): ts.CompilerOptions {
 function callsNow(node: ts.Node): boolean {
   if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) return true;
   return !ts.isFunctionLike(node) && !ts.isClassLike(node) && ts.forEachChild(node, callsNow) === true;
+}
+
+/** Whether a parameter is a name and nothing else, so that an arrow function may be written without brackets around it. */
+function lone(p: ts.ParameterDeclaration): boolean {
+  return ts.isIdentifier(p.name) && !p.type && !p.initializer && !p.dotDotDotToken && !p.questionToken && !p.modifiers?.length;
 }
 
 /** The module named by `require('x')` or `require('x').part`, when this is one. */
