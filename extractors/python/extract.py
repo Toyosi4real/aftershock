@@ -406,7 +406,7 @@ class Uses(ast.NodeVisitor):
 
 
 def flatten(body):
-    """Top level statements, looking inside `if` and `try` blocks where imports and fallbacks often live."""
+    """Top level statements, looking inside `if` and `try` blocks, where imports and fallbacks often live, and other blocks that define something."""
     for node in body:
         if isinstance(node, ast.If) and not is_main(node):
             yield head(node.test)
@@ -420,6 +420,12 @@ def flatten(body):
                 yield from flatten(h.body)
             yield from flatten(node.orelse)
             yield from flatten(node.finalbody)
+        elif isinstance(node, (ast.With, ast.For, ast.While)) and any(isinstance(n, FUNCS + (ast.ClassDef,)) for n in node.body):
+            # Only worth opening for the functions in it. Without any, the block is code of the file like any other.
+            for value in [i.context_expr for i in node.items] if isinstance(node, ast.With) else [node.iter if isinstance(node, ast.For) else node.test]:
+                yield head(value)
+            yield from flatten(node.body)
+            yield from flatten(getattr(node, "orelse", []))
         else:
             yield node
 

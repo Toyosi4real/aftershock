@@ -143,6 +143,16 @@ test('Python: the condition of a block at the top of a file is part of the file'
   assert.deepEqual((await project.compare()).changes.map((c) => c.id), ['top.py#(file)']);
 });
 
+test('Python: reads functions and tests defined inside a with, for or while block', async (t) => {
+  const { project } = await repo(t, {
+    'made.py': 'import warnings\n\ndef names():\n    return ["a"]\n\ndef core():\n    return 1\n\nwith warnings.catch_warnings():\n    def quiet():\n        return core()\n\nfor name in names():\n    def looped():\n        return core()\n\nfor name in names():\n    print(name)\n',
+    'test_made.py': 'import warnings\nfrom made import quiet, looped\n\nwith warnings.catch_warnings():\n    def test_quiet():\n        quiet()\n\n    class TestLooped:\n        def test_looped(self):\n            looped()\n'
+  });
+  const core = await project.whatIf(['made.py#core']);
+  assert.deepEqual(reached(core), { core: '0', quiet: '1', looped: '1', test_quiet: '2', 'TestLooped.test_looped': '2' });
+  assert.equal((await project.whatIf(['made.py#names'])).tests.length, 2, 'the loop runs while the file loads');
+});
+
 test('Python: finds tests in a class inside a class, and code that uses the inner class', async (t) => {
   const { project } = await repo(t, {
     'shape.py': 'def area(n):\n    return n * n\n\nclass Shape:\n    class Size:\n        def of(self, n):\n            return area(n)\n\ndef measure():\n    return Shape.Size().of(2)\n',
