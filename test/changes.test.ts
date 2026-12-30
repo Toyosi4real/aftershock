@@ -6,6 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { Graph } from '../src/graph.ts';
 import { pick } from '../src/mcp.ts';
 import { createServer } from '../src/server.ts';
 import type { Report } from '../src/types.ts';
@@ -121,6 +122,14 @@ test('works before the first commit', async (t) => {
   git(root, 'update-ref', '-d', 'HEAD');
   const r = await project.compare();
   assert.ok(r.changes.length > 5 && r.changes.every((c) => c.kind === 'added'));
+});
+
+test('every step of a route is one further than the step before it, even where a guess would be a short cut', () => {
+  const node = (id: string) => ({ id, file: 'a.ts', name: id, kind: 'function' as const, start: 1, end: 1, hash: '' });
+  const edge = (from: string, to: string, sure = true) => ({ from, to, line: 1, sure });
+  // `far` is surely three steps away and possibly one. `user` only guesses that it uses `far`.
+  const graph = new Graph({ nodes: ['change', 'one', 'two', 'far', 'user', 'last'].map(node), edges: [edge('one', 'change'), edge('two', 'one'), edge('far', 'two'), edge('far', 'change', false), edge('user', 'far', false), edge('last', 'user')] });
+  assert.deepEqual(graph.impact(['change']).map((h) => `${h.id} ${h.distance} ${h.via}${h.sure ? '' : '?'}`), ['change 0 null', 'one 1 change', 'two 2 one', 'far 3 two', 'user 4 far?', 'last 5 user?']);
 });
 
 test('search puts exact names first', async (t) => {

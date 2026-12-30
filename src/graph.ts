@@ -18,23 +18,25 @@ export class Graph {
 
   /** Everything a change could reach, nearest first. Sure routes are preferred, even when a guess would be shorter. */
   impact(changed: string[]): Hit[] {
-    const sure = this.#spread(changed, true);
-    const all = this.#spread(changed, false);
-    return [...all.values()].map((h) => sure.get(h.id) ?? h).sort((a, b) => a.distance - b.distance || a.id.localeCompare(b.id));
+    const found = new Map<string, Hit>(changed.filter((id) => this.nodes.has(id)).map((id) => [id, { id, distance: 0, via: null, line: 0, sure: true }]));
+    this.#spread(found, [...found.values()], true);
+    // Guesses start from where the sure routes ended up, so that every step is exactly one further than the step before it.
+    this.#spread(found, [...found.values()], false);
+    return [...found.values()].sort((a, b) => a.distance - b.distance || a.id.localeCompare(b.id));
   }
 
-  #spread(changed: string[], sure: boolean): Map<string, Hit> {
-    const found = new Map<string, Hit>(changed.filter((id) => this.nodes.has(id)).map((id) => [id, { id, distance: 0, via: null, line: 0, sure }]));
-    const queue = [...found.values()];
-    for (const at of queue) {
+  /** Walk outwards from `known`, which is in order of distance, and add what is new to `found`. */
+  #spread(found: Map<string, Hit>, known: Hit[], sure: boolean): void {
+    const fresh: Hit[] = [];
+    for (let i = 0, j = 0; i < known.length || j < fresh.length;) {
+      const at = j >= fresh.length || (i < known.length && known[i]!.distance <= fresh[j]!.distance) ? known[i++]! : fresh[j++]!;
       for (const e of this.#usedBy.get(at.id) ?? []) {
         if (found.has(e.from) || (sure && !e.sure)) continue;
         const hit = { id: e.from, distance: at.distance + 1, via: at.id, line: e.line, sure };
         found.set(hit.id, hit);
-        queue.push(hit);
+        fresh.push(hit);
       }
     }
-    return found;
   }
 
   /**
@@ -46,24 +48,26 @@ export class Graph {
     const start = index.of.get(id);
     const found = { places: 0, tests: 0, nearest: null as number | null, sure: true };
     if (start === undefined) return found;
-    const { users, test, seen, steps, queue } = index;
-    // First by sure routes only, which are preferred, then by any route for what is left.
+    const { users, test, seen, steps, queue, extra } = index;
+    const mark = ++index.round;
+    seen[start] = mark;
+    steps[start] = 0;
+    queue[0] = start;
+    // First by sure routes only, which are preferred, then by any route for what is left, starting from where the sure ones ended up.
+    let known = 1;
     for (const any of [false, true]) {
-      const mark = ++index.round;
-      seen[start] = mark;
-      steps[start] = 0;
-      queue[0] = start;
-      for (let head = 0, tail = 1; head < tail; head++) {
-        const at = queue[head]!;
+      const fresh = any ? extra : queue;
+      let tail = any ? 0 : 1;
+      for (let i = 0, j = 0; i < known || (any && j < tail);) {
+        const at = !any || j >= tail || (i < known && steps[queue[i]!]! <= steps[extra[j]!]!) ? queue[i++]! : extra[j++]!;
         const edges = users[at]!;
-        for (let i = 0; i < edges.length; i += 2) {
-          const from = edges[i]!;
-          if (seen[from] === mark || (!any && edges[i + 1] === 0)) continue;
+        for (let k = 0; k < edges.length; k += 2) {
+          const from = edges[k]!;
+          if (seen[from] === mark || (!any && edges[k + 1] === 0)) continue;
           seen[from] = mark;
           steps[from] = steps[at]! + 1;
-          queue[tail++] = from;
-          if (index.sure[from] === index.pass && any) continue;
-          if (!any) index.sure[from] = index.pass;
+          fresh[tail++] = from;
+          if (!any) known = tail;
           if (test[from] === 0) { found.places++; continue; }
           found.tests++;
           // A test that only may reach it is worth less than one that does, so it stands one step further off.
@@ -73,7 +77,6 @@ export class Graph {
         }
       }
     }
-    index.pass++;
     return found;
   }
 
@@ -83,7 +86,7 @@ export class Graph {
     const of = new Map(ids.map((id, i) => [id, i]));
     const users = ids.map((id) => (this.#usedBy.get(id) ?? []).flatMap((e) => [of.get(e.from)!, e.sure ? 1 : 0]));
     const blank = (): Int32Array => new Int32Array(ids.length);
-    return { of, users, test: Uint8Array.from(ids, (id) => (this.nodes.get(id)!.kind === 'test' ? 1 : 0)), seen: blank(), steps: blank(), queue: blank(), sure: blank(), round: 0, pass: 1 };
+    return { of, users, test: Uint8Array.from(ids, (id) => (this.nodes.get(id)!.kind === 'test' ? 1 : 0)), seen: blank(), steps: blank(), queue: blank(), extra: blank(), round: 0 };
   }
 
   /** Everything at least one test leads to. */
@@ -112,7 +115,7 @@ export class Graph {
 }
 
 /** `users[n]` holds pairs: a node that uses n, then 1 when it surely does. The rest are notes for the walk in `reach`. */
-interface Numbered { of: Map<string, number>; users: number[][]; test: Uint8Array; seen: Int32Array; steps: Int32Array; queue: Int32Array; sure: Int32Array; round: number; pass: number }
+interface Numbered { of: Map<string, number>; users: number[][]; test: Uint8Array; seen: Int32Array; steps: Int32Array; queue: Int32Array; extra: Int32Array; round: number }
 
 function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   const list = map.get(key);
