@@ -16,7 +16,9 @@ const OPTIONS: ts.CompilerOptions = {
 
 /** Read functions, classes, tests and what each one uses, with names resolved by the TypeScript checker. */
 export function readTypeScript(root: string, files: string[]): Facts {
-  const program = ts.createProgram(files.map((f) => path.join(root, f)), { ...OPTIONS, ...aliases(root) });
+  const host = ts.createCompilerHost(OPTIONS);
+  host.resolveModuleNameLiterals = resolver(root, host);
+  const program = ts.createProgram(files.map((f) => path.join(root, f)), OPTIONS, host);
   const checker = program.getTypeChecker();
 
   const nodes: Node[] = [];
@@ -225,17 +227,41 @@ export function readTypeScript(root: string, files: string[]): Facts {
   return { nodes, edges: [...edges.values()], warnings, mentions, defaults };
 }
 
+/** Finds the file an import means, with the aliases of the package the importing file belongs to. */
+function resolver(root: string, host: ts.CompilerHost): NonNullable<ts.CompilerHost['resolveModuleNameLiterals']> {
+  interface Rules { options: ts.CompilerOptions; cache: ts.ModuleResolutionCache }
+  const rules = (options: ts.CompilerOptions): Rules => ({ options, cache: ts.createModuleResolutionCache(root, host.getCanonicalFileName, options) });
+  const plain = rules(OPTIONS);
+  const known = new Map<string, Rules>();
+  /** Aliases come from the nearest settings that set any, so a package's own go before the ones at the top. */
+  const rulesFor = (folder: string): Rules => {
+    let found = known.get(folder);
+    if (!found) {
+      const own = aliases(folder);
+      const up = path.dirname(folder);
+      found = own ? rules({ ...OPTIONS, ...own }) : folder === root || up === folder ? plain : rulesFor(up);
+      known.set(folder, found);
+    }
+    return found;
+  };
+  return (names, from, redirect, _options, source) => {
+    const { options, cache } = rulesFor(path.dirname(path.resolve(from)));
+    return names.map((n) => ts.resolveModuleName(n.text, from, options, host, cache, redirect, ts.getModeForUsageLocation(source, n, options)));
+  };
+}
+
 /**
- * The import aliases a project sets in tsconfig.json, or jsconfig.json where there is no TypeScript.
+ * The import aliases set in a folder's tsconfig.json, or jsconfig.json where there is no TypeScript, if there are any.
  * They are often kept in a shared file that this one extends, so the whole chain is read.
  */
-function aliases(root: string): ts.CompilerOptions {
-  const file = ['tsconfig.json', 'jsconfig.json'].map((name) => path.join(root, name)).find((f) => ts.sys.fileExists(f));
+function aliases(folder: string): ts.CompilerOptions | undefined {
+  const file = ['tsconfig.json', 'jsconfig.json'].map((name) => path.join(folder, name)).find((f) => ts.sys.fileExists(f));
   const config = file && ts.readConfigFile(file, ts.sys.readFile).config as unknown;
-  if (!file || !config) return {};
+  if (!file || !config) return undefined;
   // Only the options are wanted, so the folder is not searched for files.
-  const { paths, baseUrl, pathsBasePath } = ts.parseJsonConfigFileContent(config, { ...ts.sys, readDirectory: () => [] }, root, undefined, file).options;
-  const base = baseUrl ?? (typeof pathsBasePath === 'string' ? pathsBasePath : root);
+  const { paths, baseUrl, pathsBasePath } = ts.parseJsonConfigFileContent(config, { ...ts.sys, readDirectory: () => [] }, folder, undefined, file).options;
+  if (!paths && !baseUrl) return undefined;
+  const base = baseUrl ?? (typeof pathsBasePath === 'string' ? pathsBasePath : folder);
   return {
     ...(paths && { paths: Object.fromEntries(Object.entries(paths).map(([k, v]) => [k, v.map((p) => path.resolve(base, p))])) }),
     ...(baseUrl && { baseUrl })

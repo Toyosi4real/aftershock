@@ -46,6 +46,18 @@ test('TypeScript: follows import aliases from a shared tsconfig, a base folder, 
     'app/main.ts': "import { deep } from '@lib/deep';\nimport { deep as again } from 'lib/src/deep';\nexport const viaAlias = () => deep();\nexport const viaBase = () => again();\n"
   });
   assert.deepEqual(reached(await shared.project.whatIf(['lib/src/deep.ts#deep'])), { deep: '0', viaAlias: '1', viaBase: '1' });
+  // Two packages may mean different things by the same alias. A folder with settings but no aliases of its own uses the ones above it.
+  const packages = await repo(t, {
+    'tsconfig.json': '{ "compilerOptions": { "paths": { "~/*": ["./shared/*"] } } }',
+    'shared/deep.ts': 'export const deep = () => 0;\n',
+    'packages/a/tsconfig.json': '{ "compilerOptions": { "paths": { "~/*": ["./src/*"] } } }',
+    'packages/a/src/deep.ts': 'export const deep = () => 1;\n',
+    'packages/a/src/main.ts': "import { deep } from '~/deep';\nexport const inA = () => deep();\n",
+    'packages/b/tsconfig.json': '{ "compilerOptions": { "strict": true } }',
+    'packages/b/src/main.ts': "import { deep } from '~/deep';\nexport const inB = () => deep();\n"
+  });
+  assert.deepEqual(reached(await packages.project.whatIf(['packages/a/src/deep.ts#deep'])), { deep: '0', inA: '1' });
+  assert.deepEqual(reached(await packages.project.whatIf(['shared/deep.ts#deep'])), { deep: '0', inB: '1' });
   const plain = await repo(t, {
     'lib/src/deep.js': 'export function deep() { return 1; }\n',
     'jsconfig.json': '{ "compilerOptions": { "paths": { "#lib/*": ["./lib/src/*"] } } }',
