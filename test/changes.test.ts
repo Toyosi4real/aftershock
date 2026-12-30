@@ -27,6 +27,15 @@ test('comments, layout and moved lines are not changes', async (t) => {
   assert.deepEqual(r.commands, []);
 });
 
+test('quote style and a comma after the last item are layout, but different text is a change', async (t) => {
+  const LIST = "export const greet = (name: string) => ['hello', name];\nexport const holes = [1, , ];\nexport function join(a: string, b: string) { return a + 'x' + b; }\n";
+  const { project, write } = await repo(t, { 'list.ts': LIST });
+  await write({ 'list.ts': 'export const greet = (name: string,) => [\n  "hello",\n  name,\n];\nexport const holes = [1, , ];\nexport function join(a: string, b: string,) { return a + "x" + b; }\n' });
+  assert.deepEqual((await project.compare()).changes, []);
+  await write({ 'list.ts': LIST.replace("'hello'", "'hallo'").replace('[1, , ]', '[1, ]') });
+  assert.deepEqual((await project.compare()).changes.map((c) => c.node.name), ['greet', 'holes']);
+});
+
 test('finds edits, additions and removals, with what still depends on removed code', async (t) => {
   const { project, write } = await repo(t, SMALL);
   await write({ 'b.ts': 'export function b() { return 9; }\nexport function fresh() { return 3; }\n', 'style.css': 'b{}', 'README.md': 'x' });

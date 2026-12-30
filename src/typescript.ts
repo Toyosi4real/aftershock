@@ -169,8 +169,12 @@ export function readTypeScript(root: string, files: string[]): Facts {
       }
       if (ts.isStringLiteralLike(node) && /^[^\s]{1,200}[\w-]\.(py|go|[cm]?[jt]sx?)$/.test(node.text)) mentions.push({ from: owner, text: node.text, line: lineOf(node.getStart(source)) });
       const children = node.getChildren(source);
-      if (children.length === 0 && node.kind !== ts.SyntaxKind.SemicolonToken) own.get(owner)!.push(node.getText(source));
-      for (const c of children) walk(c, owner);
+      // The quotes around text are layout: 'a' and "a" say the same thing.
+      if (ts.isStringLiteral(node)) own.get(owner)!.push(JSON.stringify(node.text));
+      else if (children.length === 0 && node.kind !== ts.SyntaxKind.SemicolonToken) own.get(owner)!.push(node.getText(source));
+      // So is a comma after the last item of a list.
+      const trailing = node.kind === ts.SyntaxKind.SyntaxList && children.at(-1)?.kind === ts.SyntaxKind.CommaToken && children.at(-2)?.kind !== ts.SyntaxKind.OmittedExpression;
+      for (const c of trailing ? children.slice(0, -1) : children) walk(c, owner);
       if (ts.isClassDeclaration(node)) overrides(node, owner);
     };
     /** A call through a base class or interface may land in this class, so the general member depends on this one. */
