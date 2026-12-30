@@ -1,6 +1,6 @@
 import type { FaultLines, Node, Report } from '../../src/types.ts';
 
-export interface Info { name: string; version: string; code: number; tests: number; files: number; branches: string[]; commits: { id: string; title: string }[] }
+export interface Info { name: string; version: string; code: number; tests: number; files: number; /** The branch that is checked out, or nothing when none is. */ branch: string; branches: string[]; commits: { id: string; title: string }[] }
 export interface Code { first: number; lines: string[]; /** Lines left out because the code is long. */ more: number }
 /** What the map is about: real changes since a commit, an imagined change, or the fault lines with one of them chosen. */
 export type Focus = { base: string } | { ids: string[] } | { lines: string | null };
@@ -27,3 +27,6 @@ export const readFocus = (): Focus => {
   return q.has('id') ? { ids: q.getAll('id') } : { base: q.get('since') ?? 'HEAD' };
 };
 export const writeFocus = (f: Focus): string => `#${new URLSearchParams('lines' in f ? [['lines', f.lines ?? '']] : 'ids' in f ? f.ids.map((id) => ['id', id]) : f.base === 'HEAD' ? [] : [['since', f.base]])}`;
+
+/** A base as it reads in a sentence after "since". "main..." is where this branch left main. */
+export const sinceWords = (base: string): string => (base === 'HEAD' ? 'the last commit' : base.endsWith('...') ? `this branch left ${base.slice(0, -3)}` : base);

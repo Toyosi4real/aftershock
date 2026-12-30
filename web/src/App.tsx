@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FaultLines, Report } from '../../src/types.ts';
 import { label, many } from '../../src/text.ts';
-import { api, readFocus, writeFocus, type Focus, type Info } from './api.ts';
+import { api, readFocus, sinceWords, writeFocus, type Focus, type Info } from './api.ts';
 import { Detail } from './Detail.tsx';
 import { Lines, cover } from './Lines.tsx';
 import { Quake } from './Quake.tsx';
@@ -75,6 +75,8 @@ export function App() {
   const ranking = 'lines' in focus;
   const calm = !ranking && report !== null && report.changes.length === 0;
   const since = 'base' in focus ? focus.base : null;
+  // The other branches, to compare with the point where this one left them and not with work they have had since.
+  const forks = info ? info.branches.filter((b) => b !== info.branch) : [];
   return (
     <div className={`app ${selected ? 'open' : ''} ${calm ? 'calm' : ''} ${ranking ? 'ranking' : ''}`}>
       <header className="top">
@@ -87,8 +89,9 @@ export function App() {
             <select value={since ?? ''} onChange={(e) => go({ base: e.target.value })}>
               {since === null && <option value="">{ranking ? 'No comparison' : 'An imagined change'}</option>}
               <option value="HEAD">Last commit</option>
-              {since && since !== 'HEAD' && !info.branches.includes(since) && !info.commits.some((c) => c.id === since) && <option value={since}>{since}</option>}
+              {since && since !== 'HEAD' && !info.branches.includes(since) && !forks.some((b) => `${b}...` === since) && !info.commits.some((c) => c.id === since) && <option value={since}>{since}</option>}
               <optgroup label="Branches">{info.branches.map((b) => <option key={b}>{b}</option>)}</optgroup>
+              {forks.length > 0 && <optgroup label="Only this branch's work">{forks.map((b) => <option key={b} value={`${b}...`}>where it left {b}</option>)}</optgroup>}
               <optgroup label="Commits">{info.commits.map((c) => <option key={c.id} value={c.id}>{c.id} {c.title.slice(0, 60)}</option>)}</optgroup>
             </select>
           </label>
@@ -118,7 +121,7 @@ function Findings({ report, selected, onPoint, onSelect }: { report: Report; sel
     <section className="findings">
       <div className="verdict">
         <h1>{code.length === 0 ? 'Nothing else depends on this' : `${many(code.length, 'place')} could break`}</h1>
-        <p>{imagined ? report.title : `${many(report.changes.length, 'change')} since ${report.title.slice(14) === 'HEAD' ? 'the last commit' : report.title.slice(14)}`}. {report.tests.length === 0 ? 'No test would notice.' : `${report.tests.length} of ${report.totalTests} tests would notice.`}</p>
+        <p>{imagined ? report.title : `${many(report.changes.length, 'change')} since ${sinceWords(report.title.slice(14))}`}. {report.tests.length === 0 ? 'No test would notice.' : `${report.tests.length} of ${report.totalTests} tests would notice.`}</p>
       </div>
       {report.unwatched.length > 0 && <div className="warn"><strong>No test reaches {report.unwatched.length === 1 ? 'this change' : `${report.unwatched.length} changes`}</strong>{report.unwatched.slice(0, 4).map((id) => <button key={id} onClick={() => onSelect(id)}>{label(report.nodes[id]!)}</button>)}{report.unwatched.length > 4 && <span>and {report.unwatched.length - 4} more</span>}</div>}
       <div className="tabs" role="tablist" aria-label="What the change reaches" onKeyDown={(e) => {
@@ -175,7 +178,7 @@ function Calm({ info, lines, since, untraced, onPick }: { info: Info; lines: Fau
   return (
     <main className="quiet">
       <h1>All quiet</h1>
-      <p className="lead">No code has changed since {since === 'HEAD' ? 'the last commit' : since}. {untraced.length > 0 && `${many(untraced.length, 'other file')} changed, such as ${untraced[0]}. `}Edit a file and the map appears here.</p>
+      <p className="lead">No code has changed since {sinceWords(since)}. {untraced.length > 0 && `${many(untraced.length, 'other file')} changed, such as ${untraced[0]}. `}Edit a file and the map appears here.</p>
       {faults.length > 0 && <><h2>Where a change is most dangerous</h2>
       <ol className="faults">{faults.map((f) => (
         <li key={f.id}><button onClick={() => onPick(f.id)} title={f.why}>

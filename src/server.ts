@@ -19,15 +19,16 @@ const MOST_LINES = 400;
 export function createServer(project: Project, dist = DIST): http.Server {
   const answers: Record<string, (q: URLSearchParams) => Promise<unknown>> = {
     '/api/info': async () => {
-      const [version, graph, refs, log] = await Promise.all([
+      const [version, graph, branch, refs, log] = await Promise.all([
         project.version(), project.graph(),
+        git(project.root, 'branch', '--show-current').catch(() => ''),
         git(project.root, 'for-each-ref', '--format=%(refname:short)', '--sort=-committerdate', '--count=12', 'refs/heads').catch(() => ''),
         git(project.root, 'log', '-12', '--format=%h%x09%s').catch(() => '')
       ]);
       const nodes = [...graph.nodes.values()];
       return {
         name: path.basename(project.root), version, code: nodes.filter((n) => n.kind !== 'test' && n.kind !== 'file').length, tests: nodes.filter((n) => n.kind === 'test').length,
-        files: new Set(nodes.map((n) => n.file)).size, branches: refs.split('\n').filter(Boolean),
+        files: new Set(nodes.map((n) => n.file)).size, branch: branch.trim(), branches: refs.split('\n').filter(Boolean),
         commits: log.split('\n').filter(Boolean).map((l) => ({ id: l.slice(0, l.indexOf('\t')), title: l.slice(l.indexOf('\t') + 1) }))
       };
     },

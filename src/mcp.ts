@@ -22,7 +22,7 @@ export function createMcp(project: Project): McpServer {
   server.registerTool('check_changes', {
     title: 'Check my changes',
     description: 'After editing code, lists everything the uncommitted changes could break, changed code no test reaches, and the exact commands for the tests that matter. Reads TypeScript, JavaScript, Python and Go.',
-    inputSchema: { base: z.string().default('HEAD').describe('Commit or branch to compare the working folder with') },
+    inputSchema: { base: z.string().default('HEAD').describe('Commit or branch to compare the working folder with. "main..." means the point where this branch left main') },
     annotations: readOnly
   }, ({ base }) => answer(async () => describe(await project.compare(base))));
 

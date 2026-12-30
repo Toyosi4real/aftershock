@@ -105,6 +105,12 @@ test('"main..." compares with where the branch left main, so newer work on main 
   const mine = await project.compare('main...');
   assert.deepEqual([mine.title, mine.changes.map((c) => c.node.name)], ['Changes since main...', ['lonely']]);
   await assert.rejects(project.compare('nope...'), /Git does not know "nope"/);
+  // The map offers the same comparison, so it has to know which branch this is.
+  const server = createServer(project);
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  t.after(() => server.close());
+  const info = await (await fetch(`http://localhost:${(server.address() as { port: number }).port}/api/info`)).json() as { branch: string; branches: string[] };
+  assert.deepEqual([info.branch, [...info.branches].sort()], ['feature', ['feature', 'main']]);
   git(root, 'checkout', '-q', '--orphan', 'apart');
   git(root, 'commit', '-qm', 'apart');
   await assert.rejects(project.compare('main...'), /"main" and the code here share no history/);
