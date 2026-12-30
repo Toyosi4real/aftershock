@@ -40,6 +40,8 @@ function runner(root: string, dir: string): string {
       const text = fs.readFileSync(path.join(root, at, 'package.json'), 'utf8');
       if (/"vitest"/.test(text)) return 'npx vitest run';
       if (/"jest"/.test(text)) return 'npx jest';
+      if (/"mocha"/.test(text)) return 'npx mocha';
+      if (/"ava"/.test(text)) return 'npx ava';
       // Relative paths in the script are right only in the folder the script belongs to.
       if (at === dir) flags = nodeFlags(text);
     } catch { /* no package.json */ }

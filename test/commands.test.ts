@@ -30,7 +30,7 @@ test('Go benchmarks are asked for by name, because "go test" skips them otherwis
   assert.match(ran.stdout, /BenchmarkSlow\S*\s+1\s/, ran.stdout + ran.stderr);
 });
 
-test('a package in a workspace uses the test runner installed at the top', async (t) => {
+test('JavaScript tests run with the runner their package names, or the one installed at the top of a workspace', async (t) => {
   const TEST = "import { test } from 'vitest';\ntest('adds', () => {});\n";
   const { root, project } = await repo(t, {
     'package.json': '{ "workspaces": ["packages/*"], "devDependencies": { "vitest": "^3.0.0" } }',
@@ -38,10 +38,17 @@ test('a package in a workspace uses the test runner installed at the top', async
     'packages/app/test/app.test.ts': TEST,
     'packages/old/package.json': '{ "name": "old", "devDependencies": { "jest": "^29.0.0" } }',
     'packages/old/old.test.js': "test('old', () => {});\n",
+    'packages/older/package.json': '{ "name": "older", "scripts": { "test": "mocha" }, "devDependencies": { "mocha": "^10.0.0" } }',
+    'packages/older/test/older.test.js': "describe('older', () => { it('works', () => {}); });\n",
+    'packages/small/package.json': '{ "name": "small", "devDependencies": { "ava": "^6.0.0" } }',
+    'packages/small/small.test.js': "import test from 'ava';\ntest('small', (t) => { t.pass(); });\n",
     'tools/plain.test.ts': "import { test } from 'node:test';\ntest('plain', () => {});\n"
   });
   const tests = (await project.facts()).nodes.filter((n) => n.kind === 'test');
-  assert.deepEqual(commandsFor(root, tests).sort(), ['(cd packages/app && npx vitest run test/app.test.ts)', '(cd packages/old && npx jest old.test.js)', 'npx vitest run tools/plain.test.ts']);
+  assert.deepEqual(commandsFor(root, tests).sort(), [
+    '(cd packages/app && npx vitest run test/app.test.ts)', '(cd packages/old && npx jest old.test.js)', '(cd packages/older && npx mocha test/older.test.js)',
+    '(cd packages/small && npx ava small.test.js)', 'npx vitest run tools/plain.test.ts'
+  ]);
 });
 
 test('Node tests are run with the options the package\'s own test script needs to load them', async (t) => {
