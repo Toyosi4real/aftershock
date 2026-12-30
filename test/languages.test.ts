@@ -24,6 +24,19 @@ test('TypeScript: follows calls through re-exports, renames, namespaces, methods
   assert.deepEqual(names(total, total.tests), ['shop > closes']);
 });
 
+test('TypeScript: finds tests whose names are worked out while they run, and tells them from groups, hooks and steps', async (t) => {
+  const { project } = await repo(t, {
+    'add.ts': 'export function add(n: number) { return n + 1; }\n',
+    'add.test.ts': "import { test, describe, it } from 'node:test';\nimport { add } from './add.ts';\nfor (const c of [{ name: 'a', n: 1 }]) test(c.name, () => { add(c.n); });\nit(function named() { add(1); });\ntest(() => { add(2); });\n",
+    'page.spec.ts': "import { test } from '@playwright/test';\nimport { add } from './add.ts';\ntest.beforeEach('sign in', async () => {});\ntest.describe('page', () => {\n  test('adds', async () => { await test.step('first', () => { add(1); }); });\n  test('rests', async () => {});\n});\n"
+  });
+  const tests = (await project.facts()).nodes.filter((n) => n.kind === 'test').map((n) => n.name).sort();
+  assert.deepEqual(tests, ['c.name', 'named', 'page > adds', 'page > rests', 'unnamed test']);
+  const r = await project.whatIf(['add.ts#add']);
+  assert.deepEqual(names(r, r.tests).filter((n) => n !== 'page > rests'), ['c.name', 'named', 'page > adds', 'unnamed test']);
+  assert.deepEqual(r.commands, ['node --test add.test.ts page.spec.ts']);
+});
+
 test('TypeScript: overload signatures belong to the function they describe', async (t) => {
   const SIZE = 'export function size(x: string): number;\nexport function size(x: number): number;\nexport function size(x: unknown) { return String(x).length; }\nexport class Box {\n  fit(x: string): boolean;\n  fit(x: number): boolean;\n  fit(x: unknown) { return size(x as string) > 0; }\n}\ndeclare function outside(x: number): number;\nexport const twice = (n: number) => outside(n) * 2;\n';
   const { project, write } = await repo(t, {

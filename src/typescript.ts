@@ -5,6 +5,8 @@ import type { Edge, Facts, Kind, Mention, Node } from './types.ts';
 
 const TEST_CALLS = new Set(['test', 'it']);
 const GROUP_CALLS = new Set(['describe', 'suite']);
+/** Parts of a test library that are called through `test` but are not tests of their own. */
+const NOT_TESTS = /^(before|after|beforeEach|afterEach|beforeAll|afterAll|use|extend|step|mock|info|setTimeout|configure|expect)$/;
 const TEST_FILE = /(\.|-|_)(test|spec)\.[cm]?[jt]sx?$|(^|\/)(__tests__|tests?)\//;
 /** Methods that turning a value into text, JSON or a list calls without naming them. */
 const IMPLICIT = /^(toString|toJSON|valueOf|then|\[Symbol\.\w+\])$/;
@@ -90,13 +92,11 @@ export function readTypeScript(root: string, files: string[]): Facts {
         return;
       }
       if (ts.isCallExpression(node) && isTestFile) {
-        const callee = rootName(node.expression);
-        const title = node.arguments[0];
-        if (title && ts.isStringLiteralLike(title) || title && ts.isTemplateExpression(title)) {
-          const name = group + (ts.isStringLiteralLike(title) ? title.text : title.getText(source).slice(1, -1));
-          if (TEST_CALLS.has(callee)) { add(node, name, 'test'); return; }
-          if (GROUP_CALLS.has(callee)) { ts.forEachChild(node, (c) => visit(c, `${name} > `)); return; }
-        }
+        const kind = testCall(node.expression);
+        const title = titleOf(node, source);
+        const bare = node.arguments[0] !== undefined && ts.isFunctionLike(node.arguments[0]);
+        if (kind === 'test' && (title !== undefined || bare)) { add(node, group + (title ?? 'unnamed test'), 'test'); return; }
+        if (kind === 'group' && title !== undefined) { ts.forEachChild(node, (c) => visit(c, `${group}${title} > `)); return; }
       }
       ts.forEachChild(node, (c) => visit(c, group));
     };
@@ -354,8 +354,26 @@ function required(node: ts.Node | undefined): ts.StringLiteralLike | undefined {
   return name && ts.isStringLiteralLike(name) ? name : undefined;
 }
 
-function rootName(node: ts.Expression): string {
+/** Whether calling this makes a test, as `it.only` and `test.each(rows)` do, or a group of them, as `describe` and `test.describe` do. Hooks and steps are neither. */
+function testCall(node: ts.Expression): 'test' | 'group' | undefined {
   let n: ts.Expression = node;
-  while (ts.isPropertyAccessExpression(n) || ts.isCallExpression(n) || ts.isTaggedTemplateExpression(n)) n = ts.isTaggedTemplateExpression(n) ? n.tag : n.expression;
-  return ts.isIdentifier(n) ? n.text : '';
+  const parts: string[] = [];
+  while (ts.isPropertyAccessExpression(n) || ts.isCallExpression(n) || ts.isTaggedTemplateExpression(n)) {
+    if (ts.isPropertyAccessExpression(n)) parts.push(n.name.text);
+    n = ts.isTaggedTemplateExpression(n) ? n.tag : n.expression;
+  }
+  const root = ts.isIdentifier(n) ? n.text : '';
+  if (GROUP_CALLS.has(root) || (TEST_CALLS.has(root) && parts.some((p) => GROUP_CALLS.has(p)))) return 'group';
+  return TEST_CALLS.has(root) && !parts.some((p) => NOT_TESTS.test(p)) ? 'test' : undefined;
+}
+
+/** What a test is called: the text itself, or the code that works it out while the tests run. Undefined when this holds no test. */
+function titleOf(call: ts.CallExpression, source: ts.SourceFile): string | undefined {
+  const [title, ...rest] = call.arguments;
+  if (!title) return undefined;
+  if (ts.isStringLiteralLike(title)) return title.text;
+  if (ts.isTemplateExpression(title)) return title.getText(source).slice(1, -1);
+  if (ts.isFunctionExpression(title) && title.name) return title.name.text;
+  if (ts.isFunctionLike(title) || rest.length === 0) return undefined;
+  return title.getText(source).replace(/\s+/g, ' ').slice(0, 80);
 }
