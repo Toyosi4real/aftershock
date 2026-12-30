@@ -6,7 +6,7 @@ export interface Node { id: string; file: string; name: string; kind: Kind; star
 /** `from` uses `to`. An edge is not sure when it rests on a matching name or a possible override. */
 export interface Edge { from: string; to: string; line: number; sure: boolean }
 
-/** Text in the code that looks like the path of a code file. */
+/** Text in the code that looks like the path of a code file, a web page or a folder with one in it. */
 export interface Mention { from: string; text: string; line: number }
 
 export interface Facts { nodes: Node[]; edges: Edge[]; warnings: string[]; mentions?: Mention[]; /** What each JavaScript or TypeScript file exports as its default, by file. */ defaults?: Record<string, string> }

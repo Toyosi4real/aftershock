@@ -318,3 +318,17 @@ test('a value worked out while a file loads can stop everything that loads it', 
   assert.deepEqual(await seen('m.py#size'), ['test_plain']);
   assert.deepEqual(await seen('g.go#size'), ['TestPlain']);
 });
+
+test('a web page named by its path or folder stands for the code it loads', async (t) => {
+  const { project } = await repo(t, {
+    'web/index.html': '<!doctype html>\n<!-- <script src="/src/old.ts"></script> -->\n<script type="module" src="/src/main.ts"></script>\n<script src="https://example.com/x.js"></script>\n',
+    'web/src/main.ts': "import { show } from './show.ts';\nshow();\n", 'web/src/show.ts': 'export function show() {}\n', 'web/src/old.ts': 'export {};\n',
+    'empty/index.html': '<p>Nothing to load.</p>\n',
+    'test/page.test.ts': "import { test } from 'node:test';\ntest('builds', () => { new URL('../web', import.meta.url); });\ntest('opens', () => { open('web/index.html'); });\ntest('other', () => { new URL('../empty', import.meta.url); });\n",
+    'test_page.py': 'def test_page():\n    open("web/index.html")\n'
+  });
+  const show = await project.whatIf(['web/src/show.ts#show']);
+  assert.deepEqual(names(show, show.tests), ['builds', 'opens', 'test_page']);
+  assert.equal(reached(show).builds, '2?');
+  assert.deepEqual((await project.whatIf(['web/src/old.ts#(file)'])).tests, [], 'a script inside a comment is not loaded');
+});

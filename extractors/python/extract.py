@@ -368,7 +368,7 @@ class Uses(ast.NodeVisitor):
         text = node.value
         if not isinstance(text, str) or len(text) > 200 or self.owner is None:
             return
-        if re.search(r"[\w-]\.(py|go|[cm]?[jt]sx?)$", text) and " " not in text:
+        if re.search(r"[\w-]\.(py|go|html|[cm]?[jt]sx?)$", text) and " " not in text:
             self.r.mentions.append({"from": self.owner, "text": text, "line": node.lineno})
         elif re.match(r"^[A-Za-z_]\w*(\.\w+)+$", text):
             file = self.r.find_module(text, self.module.file)

@@ -87,7 +87,7 @@ export async function readFacts(root: string, all: string[]): Promise<Facts> {
     optional('TypeScript', scripts, async () => readTypeScript(root, scripts))
   ])).flat();
   const facts: Facts = { nodes: parts.flatMap((p) => p.nodes), edges: parts.flatMap((p) => p.edges), warnings: [...warnings, ...parts.flatMap((p) => p.warnings)] };
-  facts.edges.push(...calledFromOutside(facts), ...namedInText(facts.nodes, parts.flatMap((p) => p.mentions ?? []), new Map(parts.flatMap((p) => Object.entries(p.defaults ?? {})))));
+  facts.edges.push(...calledFromOutside(facts), ...namedInText(facts.nodes, parts.flatMap((p) => p.mentions ?? []), new Map(parts.flatMap((p) => Object.entries(p.defaults ?? {}))), await pages(root, all, files)));
   return facts;
 }
 
@@ -105,17 +105,39 @@ function calledFromOutside({ nodes, edges }: Facts): Edge[] {
   });
 }
 
-/** Programs often start other files by path, even across languages. The path may be relative to the file, the project, or a folder known only when it runs. */
-function namedInText(nodes: Node[], mentions: Mention[], defaults: Map<string, string>): Edge[] {
+/** The code files each web page loads, by the page's path. */
+async function pages(root: string, all: string[], code: string[]): Promise<Map<string, string[]>> {
+  const known = new Set(code);
+  const found = await Promise.all(all.filter((f) => f.endsWith('.html') && !SKIP.test(f)).map(async (page): Promise<[string, string[]]> => {
+    const full = path.join(root, page);
+    const stat = await fs.lstat(full).catch(() => undefined);
+    if (!stat?.isFile() || stat.size > MAX_BYTES) return [page, []];
+    const text = (await fs.readFile(full, 'utf8')).replace(/<!--[^]*?-->/g, '');
+    const scripts = [...text.matchAll(/<script\b[^>]*?\ssrc\s*=\s*["']?([^"'\s>?#]+)/gi)].map((m) => m[1]!);
+    // "/src/main.tsx" is counted from the folder that is served, which is where the page usually is.
+    return [page, scripts.map((s) => path.posix.join(path.posix.dirname(page), s)).filter((f) => known.has(f))];
+  }));
+  return new Map(found.filter(([, scripts]) => scripts.length > 0));
+}
+
+/**
+ * Programs often start other files by path, even across languages. The path may be relative to the file, the project, or a folder known only when it runs.
+ * A web page, or a folder with an index.html, stands for the code the page loads. That is how tests and servers name an interface.
+ */
+function namedInText(nodes: Node[], mentions: Mention[], defaults: Map<string, string>, pages: Map<string, string[]>): Edge[] {
   const loads = new Map(nodes.filter((n) => n.kind === 'file').map((n) => [n.file, n.id]));
+  const known = [...loads.keys(), ...pages.keys()];
   return mentions.flatMap(({ from, text, line }) => {
     const plain = path.posix.normalize(text).replace(/^(\.\.?\/)+/, '');
     const near = path.posix.join(path.posix.dirname(from.slice(0, from.indexOf('#'))), text);
-    const endings = plain.includes('/') ? [...loads.keys()].filter((f) => f.endsWith(`/${plain}`)) : [];
-    const file = [near, plain].find((f) => loads.has(f)) ?? (endings.length === 1 ? endings[0] : undefined);
-    const to = file && loads.get(file);
+    const places = [near, plain].flatMap((f) => [f, path.posix.join(f, 'index.html')]);
+    const named = places.find((f) => loads.has(f) || pages.has(f));
+    const endings = !named && plain.includes('/') && /\.\w+$/.test(plain) ? known.filter((f) => f.endsWith(`/${plain}`)) : [];
+    const file = named ?? (endings.length === 1 ? endings[0] : undefined);
+    if (!file) return [];
     // A program handed a file by its path, such as a test reporter or a plugin, calls what the file exports as its default.
-    return [to, file && defaults.get(file)].flatMap((id) => (id && id !== from ? [{ from, to: id, line, sure: false }] : []));
+    const targets = pages.get(file)?.map((f) => loads.get(f)) ?? [loads.get(file), defaults.get(file)];
+    return targets.flatMap((to) => (to && to !== from ? [{ from, to, line, sure: false }] : []));
   });
 }
 

@@ -178,7 +178,7 @@ export function readTypeScript(root: string, files: string[]): Facts {
         use(checker.getSymbolAtLocation(node), owner, line);
         return;
       }
-      if (ts.isStringLiteralLike(node) && /^[^\s]{1,200}[\w-]\.(py|go|[cm]?[jt]sx?)$/.test(node.text)) mentions.push({ from: owner, text: node.text, line: lineOf(node.getStart(source)) });
+      if (ts.isStringLiteralLike(node) && /^[^\s]{1,200}[\w-]\.(py|go|html|[cm]?[jt]sx?)$|^\.\.?\/[\w./-]{1,200}$/.test(node.text)) mentions.push({ from: owner, text: node.text, line: lineOf(node.getStart(source)) });
       const children = node.getChildren(source);
       // The quotes around text are layout: 'a' and "a" say the same thing.
       if (ts.isStringLiteral(node)) own.get(owner)!.push(JSON.stringify(node.text));
