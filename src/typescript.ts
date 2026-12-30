@@ -256,8 +256,23 @@ function resolver(root: string, host: ts.CompilerHost): NonNullable<ts.CompilerH
  */
 function aliases(folder: string): ts.CompilerOptions | undefined {
   const file = ['tsconfig.json', 'jsconfig.json'].map((name) => path.join(folder, name)).find((f) => ts.sys.fileExists(f));
-  const config = file && ts.readConfigFile(file, ts.sys.readFile).config as unknown;
-  if (!file || !config) return undefined;
+  const own = file && aliasesIn(file);
+  if (own || !file) return own;
+  // A project made with Vite keeps only references in tsconfig.json, and the settings in tsconfig.app.json beside it.
+  const references = (ts.readConfigFile(file, ts.sys.readFile).config as { references?: unknown } | undefined)?.references;
+  for (const r of Array.isArray(references) ? references as { path?: unknown }[] : []) {
+    const target = typeof r?.path === 'string' ? path.resolve(folder, r.path) : '';
+    // A reference to another folder is a package of its own, whose aliases are for the files in it.
+    const found = path.dirname(target) === folder && ts.sys.fileExists(target) ? aliasesIn(target) : undefined;
+    if (found) return found;
+  }
+  return undefined;
+}
+
+function aliasesIn(file: string): ts.CompilerOptions | undefined {
+  const folder = path.dirname(file);
+  const config = ts.readConfigFile(file, ts.sys.readFile).config as unknown;
+  if (!config) return undefined;
   // Only the options are wanted, so the folder is not searched for files.
   const { paths, baseUrl, pathsBasePath } = ts.parseJsonConfigFileContent(config, { ...ts.sys, readDirectory: () => [] }, folder, undefined, file).options;
   if (!paths && !baseUrl) return undefined;

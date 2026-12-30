@@ -58,6 +58,14 @@ test('TypeScript: follows import aliases from a shared tsconfig, a base folder, 
   });
   assert.deepEqual(reached(await packages.project.whatIf(['packages/a/src/deep.ts#deep'])), { deep: '0', inA: '1' });
   assert.deepEqual(reached(await packages.project.whatIf(['shared/deep.ts#deep'])), { deep: '0', inB: '1' });
+  const vite = await repo(t, {
+    'tsconfig.json': '{ "files": [], "references": [{ "path": "./tsconfig.node.json" }, { "path": "./tsconfig.app.json" }, { "path": "./other" }] }',
+    'tsconfig.node.json': '{ "include": ["vite.config.ts"] }',
+    'tsconfig.app.json': '{ "compilerOptions": { "paths": { "@/*": ["./src/*"] } }, "include": ["src"] }',
+    'src/deep.ts': 'export const deep = () => 1;\n',
+    'src/main.ts': "import { deep } from '@/deep';\nexport const viaReference = () => deep();\n"
+  });
+  assert.deepEqual(reached(await vite.project.whatIf(['src/deep.ts#deep'])), { deep: '0', viaReference: '1' });
   const plain = await repo(t, {
     'lib/src/deep.js': 'export function deep() { return 1; }\n',
     'jsconfig.json': '{ "compilerOptions": { "paths": { "#lib/*": ["./lib/src/*"] } } }',
