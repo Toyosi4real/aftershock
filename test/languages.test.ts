@@ -143,6 +143,20 @@ test('Python: the condition of a block at the top of a file is part of the file'
   assert.deepEqual((await project.compare()).changes.map((c) => c.id), ['top.py#(file)']);
 });
 
+test('Python: every test below a conftest.py depends on it, and a fixture may go by another name', async (t) => {
+  const { project } = await repo(t, {
+    'lib.py': 'def everywhere():\n    pass\n\ndef hook():\n    pass\n\ndef named():\n    pass\n',
+    'app/conftest.py': 'import pytest\nfrom lib import everywhere, hook\n\n@pytest.fixture(autouse=True)\ndef auto():\n    everywhere()\n\ndef pytest_collection_modifyitems(items):\n    hook()\n',
+    'app/deep/test_in.py': 'import pytest\nfrom lib import named\n\n@pytest.fixture(name="short")\ndef make_it():\n    return named()\n\ndef test_in(short):\n    pass\n\ndef test_plain():\n    pass\n',
+    'app/tool.py': 'def tool():\n    pass\n', 'test_out.py': 'def test_out():\n    pass\n'
+  });
+  const seen = async (id: string) => { const r = await project.whatIf([id]); return names(r, r.tests); };
+  assert.deepEqual(await seen('lib.py#everywhere'), ['test_in', 'test_plain']);
+  assert.deepEqual(await seen('lib.py#hook'), ['test_in', 'test_plain']);
+  assert.equal(reached(await project.whatIf(['lib.py#named'])).test_in, '2', 'the test names the fixture as it is called');
+  assert.equal((await project.whatIf(['app/conftest.py#(file)'])).nodes['app/tool.py#(file)'], undefined, 'other code does not load it');
+});
+
 test('Python: reads functions and tests defined inside a with, for or while block', async (t) => {
   const { project } = await repo(t, {
     'made.py': 'import warnings\n\ndef names():\n    return ["a"]\n\ndef core():\n    return 1\n\nwith warnings.catch_warnings():\n    def quiet():\n        return core()\n\nfor name in names():\n    def looped():\n        return core()\n\nfor name in names():\n    print(name)\n',

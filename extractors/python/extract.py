@@ -46,6 +46,12 @@ class Reader:
                 self.names.setdefault(".".join(parts[i:]), []).append(file)
         for module in self.modules.values():
             self.declare(module)
+        # Before the tests of a folder, pytest loads every conftest.py from there up, whether or not a test names anything in it.
+        for file, module in self.modules.items():
+            if any(self.nodes[i]["kind"] == "test" for i in module.own):
+                for place in conftests(file):
+                    if place in self.modules:
+                        self.link(module.whole, self.modules[place].whole, 1)
         for module in self.modules.values():
             for cls in [c for c in self.classes.values() if c["module"] is module]:
                 self.find_attrs(cls)
@@ -110,7 +116,7 @@ class Reader:
                 module.scope[node.name] = ("node", ident)
                 self.returns[ident] = (module, node.returns)
                 if any(is_fixture(d) for d in node.decorator_list):
-                    self.fixtures.setdefault(file, {})[node.name] = ident
+                    self.fixtures.setdefault(file, {})[fixture_name(node)] = ident
                 pending.append((ident, None, [node]))
             elif isinstance(node, ast.ClassDef):
                 module.scope[node.name] = ("class", self.declare_class(module, node, "", is_test, pending))
@@ -132,6 +138,7 @@ class Reader:
             rest = rest[1:]
         whole = self.add(module, module.tree, "(file)", "file", rest)
         module.whole = whole
+        module.own = [i for i, _, _ in pending]
         self.nodes[whole]["start"] = 1
         pending.append((whole, None, rest))
         for ident, _, _ in pending:
@@ -164,7 +171,7 @@ class Reader:
             self.methods.setdefault(m.name, []).append(mid)
             self.returns[mid] = (module, m.returns)
             if any(is_fixture(d) for d in m.decorator_list):
-                self.fixtures.setdefault(module.file, {})[m.name] = mid
+                self.fixtures.setdefault(module.file, {})[fixture_name(m)] = mid
             pending.append((mid, ident, [m]))
             if m.name in ("__init__", "__new__", "__post_init__", "setUp", "setup_method", "__enter__"):
                 self.link(ident, mid, m.lineno)
@@ -282,8 +289,7 @@ class Uses(ast.NodeVisitor):
         """pytest passes fixtures by parameter name, from the same file or a conftest.py above it."""
         if self.r.nodes[self.owner]["kind"] != "test" and not any(is_fixture(d) for d in func.decorator_list):
             return
-        folder = self.module.file.split("/")[:-1]
-        places = [self.module.file] + ["/".join(folder[:i] + ["conftest.py"]) for i in range(len(folder), -1, -1)]
+        places = [self.module.file] + conftests(self.module.file)
         for a in func.args.args + func.args.kwonlyargs:
             for place in places:
                 ident = self.r.fixtures.get(place, {}).get(a.arg)
@@ -437,6 +443,21 @@ def head(value):
 
 def is_main(node):
     return "__main__" in ast.dump(node.test)
+
+
+def conftests(file):
+    """Where pytest looks for shared fixtures and hooks: a conftest.py beside the file and in every folder above it."""
+    folder = file.split("/")[:-1]
+    return ["/".join(folder[:i] + ["conftest.py"]) for i in range(len(folder), -1, -1)]
+
+
+def fixture_name(func):
+    """A fixture goes by its function's name, unless it is given another with `name=`."""
+    for d in func.decorator_list:
+        for k in d.keywords if isinstance(d, ast.Call) and is_fixture(d) else []:
+            if k.arg == "name" and isinstance(k.value, ast.Constant):
+                return k.value.value
+    return func.name
 
 
 def is_fixture(node):
