@@ -211,6 +211,15 @@ test('Go: a call through an interface written in place may land in any type that
   assert.deepEqual((await project.whatIf(['x.go#dog.Sleep'])).tests, []);
 });
 
+test('Go: a type with a method of the same name but another signature is not taken to satisfy an interface', async (t) => {
+  const { project } = await repo(t, {
+    'go.mod': 'module x\n',
+    'x.go': 'package x\n\nimport "net/http"\n\ntype Saver interface{ Save(n int, r *http.Request) error }\n\ntype right struct{}\n\nfunc (right) Save(n int, r *http.Request) error { return nil }\n\ntype short struct{}\n\nfunc (short) Save() {}\n\ntype other struct{}\n\nfunc (other) Save(s string, r *http.Request) error { return nil }\n\nfunc Run(s Saver) { s.Save(1, nil) }\n'
+  });
+  assert.equal(reached(await project.whatIf(['x.go#right.Save'])).Run, '2?');
+  for (const type of ['short', 'other']) assert.equal(reached(await project.whatIf([`x.go#${type}.Save`])).Run, undefined, type);
+});
+
 test('methods a library calls by itself are followed, even when the project also calls them by name', async (t) => {
   const { project } = await repo(t, {
     'go.mod': 'module x\n',

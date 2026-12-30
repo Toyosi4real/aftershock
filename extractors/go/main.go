@@ -472,7 +472,7 @@ func (r *reader) implementations(order []string) {
 		for _, t := range named {
 			set := types.NewMethodSet(types.NewPointer(t.Type()))
 			for i := 0; i < face.NumMethods(); i++ {
-				if set.Lookup(face.Method(i).Pkg(), face.Method(i).Name()) == nil {
+				if own := set.Lookup(face.Method(i).Pkg(), face.Method(i).Name()); own == nil || !alike(own.Type(), face.Method(i).Type()) {
 					set = nil
 					break
 				}
@@ -489,4 +489,24 @@ func (r *reader) implementations(order []string) {
 			}
 		}
 	}
+}
+
+// alike says whether two methods could have the same signature. Types from outside packages are unknown here, so only what
+// is certain to differ counts: how many values go in and out, and plain types such as int and string.
+func alike(a, b types.Type) bool {
+	x, y := a.(*types.Signature), b.(*types.Signature)
+	same := func(a, b *types.Tuple) bool {
+		if a.Len() != b.Len() {
+			return false
+		}
+		for i := 0; i < a.Len(); i++ {
+			p, one := a.At(i).Type().(*types.Basic)
+			q, two := b.At(i).Type().(*types.Basic)
+			if one && two && p.Kind() != q.Kind() && p.Kind() != types.Invalid && q.Kind() != types.Invalid {
+				return false
+			}
+		}
+		return true
+	}
+	return x.Variadic() == y.Variadic() && same(x.Params(), y.Params()) && same(x.Results(), y.Results())
 }
