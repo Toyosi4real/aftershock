@@ -77,6 +77,8 @@ export function readTypeScript(root: string, files: string[]): Facts {
       if (ts.isExportAssignment(node)) { add(node, 'default', 'value'); return; }
       if (ts.isVariableStatement(node) && node.parent === source) {
         for (const d of node.declarationList.declarations) {
+          // `const a = require('./a')` is an import. Whatever uses `a` depends on that file's code, not on this line.
+          if (required(d.initializer)) continue;
           const isFunction = d.initializer && (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer));
           add(d, d.name.getText(source).replace(/\s+/g, ' '), isFunction ? 'function' : 'value');
         }
@@ -124,6 +126,9 @@ export function readTypeScript(root: string, files: string[]): Facts {
         if (ts.isSourceFile(d)) continue;
         const to = ownerOf(d);
         if (to) link(from, to, line, true);
+        // `module.exports = { rate }` hands on the function itself, so its users depend on that too.
+        const inner = ts.isShorthandPropertyAssignment(d) ? checker.getShorthandAssignmentValueSymbol(d) : undefined;
+        if (inner && inner !== real && inner !== symbol) use(inner, from, line);
       }
     };
 
@@ -150,7 +155,7 @@ export function readTypeScript(root: string, files: string[]): Facts {
         return;
       }
       const owner = owners.get(node) ?? outer;
-      if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || required(node) === node.arguments[0])) {
         const imported = target(node.arguments[0]);
         const to = imported && owners.get(imported);
         if (to) link(owner, to, lineOf(node.getStart(source)), true);
@@ -189,6 +194,12 @@ export function readTypeScript(root: string, files: string[]): Facts {
     };
     // Imports first, whatever their position, because hashes depend on them.
     for (const s of source.statements) if (ts.isImportDeclaration(s)) walk(s, fileId);
+    for (const s of source.statements) if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) {
+      const from = required(d.initializer)?.text;
+      if (from === undefined) continue;
+      if (ts.isIdentifier(d.name)) imports.set(d.name.text, `${from}#${d.initializer!.getText(source)}`);
+      else for (const e of d.name.elements) if (ts.isBindingElement(e) && ts.isIdentifier(e.name)) imports.set(e.name.text, `${from}#${(e.propertyName ?? e.name).getText(source)}`);
+    }
     for (const s of source.statements) if (!ts.isImportDeclaration(s)) walk(s, fileId);
     for (const [id, words] of own) byId.get(id)!.hash = createHash('sha1').update(words.join('\u0001')).digest('hex').slice(0, 16);
   }
@@ -216,6 +227,14 @@ function aliases(root: string): ts.CompilerOptions {
 function callsNow(node: ts.Node): boolean {
   if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) return true;
   return !ts.isFunctionLike(node) && !ts.isClassLike(node) && ts.forEachChild(node, callsNow) === true;
+}
+
+/** The module named by `require('x')` or `require('x').part`, when this is one. */
+function required(node: ts.Node | undefined): ts.StringLiteralLike | undefined {
+  let n = node;
+  while (n && ts.isPropertyAccessExpression(n)) n = n.expression;
+  const name = n && ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'require' && n.arguments.length === 1 ? n.arguments[0] : undefined;
+  return name && ts.isStringLiteralLike(name) ? name : undefined;
 }
 
 function rootName(node: ts.Expression): string {

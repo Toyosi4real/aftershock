@@ -51,6 +51,24 @@ test('TypeScript: follows import aliases from a shared tsconfig, a base folder, 
   assert.deepEqual(reached(await plain.project.whatIf(['lib/src/deep.js#deep'])), { deep: '0', viaAlias: '1' });
 });
 
+test('JavaScript: require is an import, so a required file that fails to load stops the files that need it', async (t) => {
+  const FILES = {
+    'lib/rates.js': 'const table = build();\nfunction build() { return { vat: 0.2 }; }\nfunction rate(name) { return table[name]; }\nmodule.exports = { rate, other: require("./other.js") };\n',
+    'lib/other.js': 'module.exports = function other() { return 1; };\n',
+    'lib/price.js': "const { rate } = require('./rates.js');\nconst path = require('node:path');\nfunction gross(n) { return n * (1 + rate('vat')); }\nmodule.exports = { gross, join: path.join };\n",
+    'lib/price.test.js': "const { test } = require('node:test');\nconst { gross } = require('./price.js');\ntest('gross works', () => { gross(1); });\n"
+  };
+  const { project, write } = await repo(t, FILES);
+  const names = (await project.facts()).nodes.filter((n) => n.kind !== 'file').map((n) => n.name).sort();
+  assert.deepEqual(names, ['build', 'gross', 'gross works', 'rate', 'table'], 'a line that only requires is not a value of its own');
+  assert.deepEqual(reached(await project.whatIf(['lib/rates.js#rate'])), { rate: '0', gross: '1', 'gross works': '2' });
+  // Nothing in other.js is used by name, so only loading it ties the files together.
+  const other = await project.whatIf(['lib/other.js#(file)']);
+  assert.deepEqual(other.hits.map((h) => `${h.id} ${h.distance}`), ['lib/other.js#(file) 0', 'lib/rates.js#(file) 1', 'lib/price.js#(file) 2', 'lib/price.js#gross 2', 'lib/price.test.js#(file) 3', 'lib/price.test.js#gross works 3']);
+  await write({ 'lib/price.js': FILES['lib/price.js'].replace('./rates.js', './other.js') });
+  assert.deepEqual((await project.compare()).changes.map((c) => c.id).sort(), ['lib/price.js#(file)', 'lib/price.js#gross'], 'requiring another file changes the code that uses the name');
+});
+
 test('Python: follows imports, inheritance, attributes, return types and pytest fixtures', async (t) => {
   const { project } = await repo(t, {
     'lib/pyproject.toml': '',
