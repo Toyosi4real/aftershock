@@ -183,7 +183,10 @@ export class Project {
       if (!node) throw new Error(`There is no code called "${id}"`);
       return { id, kind: 'edited', node };
     });
-    return this.#report(`If ${changes.map((c) => c.node.name).join(', ')} changed`, graph, changes, [], facts.warnings);
+    // A whole file can hold a hundred names, which is no longer a title.
+    const named = changes.filter((c) => c.node.kind !== 'file' || changes.length === 1).map((c) => (c.node.kind === 'file' ? c.node.file : c.node.name));
+    const title = named.length > 4 ? `${named.slice(0, 3).join(', ')} and ${named.length - 3} more` : named.join(', ');
+    return this.#report(`If ${title} changed`, graph, changes, [], facts.warnings);
   }
 
   /** Where the code is most dangerous to change, before anything has changed. */

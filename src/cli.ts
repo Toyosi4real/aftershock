@@ -4,7 +4,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { describeLines, narrow } from './faultlines.ts';
 import { findRoot } from './git.ts';
-import { pick, serveMcp } from './mcp.ts';
+import { pickAll, serveMcp } from './mcp.ts';
 import { Project } from './project.ts';
 import { createServer } from './server.ts';
 import { describe } from './text.ts';
@@ -12,7 +12,7 @@ import { describe } from './text.ts';
 const HELP = `aftershock [command]
 
   check              What your uncommitted changes could break, and the tests to run (default)
-  what-if <name>...  What could break if these functions, classes, types or constants changed
+  what-if <name>...  What could break if these functions, classes, types, constants or whole files changed
   fault-lines [path] Where the code is most dangerous to change, ranked, before anyone changes it
   open               Show the map in your browser
   mcp                Answer coding agents over stdio
@@ -64,14 +64,14 @@ async function main(): Promise<void> {
     server.listen(port, '127.0.0.1', () => console.log(`Aftershock is reading ${project.root}\nOpen http://localhost:${port}`));
     return;
   }
+  // A path may be typed from the folder the command runs in, or from the top of the project.
+  const here = path.relative(project.root, await fs.realpath(values.repo));
   if (command === 'fault-lines') {
-    // A path may be typed from the folder the command runs in, or from the top of the project.
-    const here = path.relative(project.root, await fs.realpath(values.repo));
     const lines = narrow(await project.faultLines(), project.root, names.flatMap((n) => [n, path.posix.join(here.split(path.sep).join('/'), n)]), limit);
     if (lines.matched === 0 && lines.total > 0) throw new Error(`No code was read from "${names.join('", "')}". Give a file, a folder or part of a name`);
     return console.log(values.json ? JSON.stringify(lines, null, 2) : describeLines(lines));
   }
-  const report = command === 'check' ? await project.compare(values.base) : await project.whatIf([...new Set(await Promise.all(names.map((n) => pick(project, n))))]);
+  const report = command === 'check' ? await project.compare(values.base) : await project.whatIf([...new Set((await Promise.all(names.map((n) => pickAll(project, n, here)))).flat())]);
   console.log(values.json ? JSON.stringify(report, null, 2) : describe(report));
   if (values.strict && report.unwatched.length > 0) process.exitCode = 1;
 }

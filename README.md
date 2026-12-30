@@ -91,6 +91,7 @@ node src/cli.ts check --repo ~/code/my-project              # uncommitted change
 node src/cli.ts check --base main --strict                  # a branch; exits with 1 if changed code has no test
 node src/cli.ts what-if Store.update                        # an imagined change
 node src/cli.ts what-if Store.update Store.remove           # several at once
+node src/cli.ts what-if src/store.ts                        # everything in a file
 node src/cli.ts check --json                                # the full report, for scripts
 node src/cli.ts fault-lines                                 # where a change is most dangerous
 node src/cli.ts fault-lines src/store.ts --limit 5          # in one file or folder; --json works here too

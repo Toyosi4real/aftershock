@@ -158,6 +158,12 @@ test('--json prints the whole report for scripts, from any folder of the project
   assert.deepEqual(report.hits.map((h) => [h.id, h.distance, h.via]).slice(0, 2), [['b.ts#b', 0, null], ['a.ts#a', 1, 'b.ts#b']]);
   assert.ok(report.hits.every((h) => report.nodes[h.id]), 'every hit can be looked up');
   assert.deepEqual((JSON.parse(run('what-if', 'lonely').stdout) as Report).unwatched, ['a.ts#lonely']);
+  // A file stands for everything in it, typed from this folder or from the top of the project.
+  for (const file of ['../b.ts', 'b.ts', path.join(root, 'b.ts')]) {
+    const whole = JSON.parse(run('what-if', file).stdout) as Report;
+    assert.deepEqual([whole.title, whole.changes.map((c) => c.id)], ['If b, old changed', ['b.ts#(file)', 'b.ts#b', 'b.ts#old']], file);
+  }
+  assert.match(run('what-if', 'missing.ts').stderr, /Nothing is called "missing\.ts"/);
   const failed = run('what-if', 'nope');
   assert.deepEqual([failed.status, failed.stdout], [2, '']);
 });
@@ -179,6 +185,7 @@ test('coding agents get the same answers over MCP', async (t) => {
   assert.equal((await call('what_if', { name: 'missing' })).failed, true);
   assert.match((await call('what_if', { name: 'lonely' })).text, /^If lonely changed: 1 change, 0 other places could break/);
   assert.match((await call('what_if', { name: ['b', 'lonely', 'a.ts#lonely'] })).text, /^If b, lonely changed: 2 changes, 1 other place could break/);
+  assert.match((await call('what_if', { name: 'a.ts' })).text, /^If a, lonely changed: 3 changes/);
   assert.deepEqual(await call('what_if', { name: ['b', 'missing'] }), { text: 'Nothing is called "missing"', failed: true });
 });
 

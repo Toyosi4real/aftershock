@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
@@ -27,10 +28,10 @@ export function createMcp(project: Project): McpServer {
 
   server.registerTool('what_if', {
     title: 'What if this changed',
-    description: 'Before editing a function, method, class, type or constant, lists what depends on it, directly and indirectly, and which tests cover it. Give several names to ask about one edit that touches them all.',
-    inputSchema: { name: z.union([z.string().min(1), z.array(z.string().min(1)).min(1).max(50)]).describe('A name such as "Store.update", a full id such as "src/store.ts#Store.update", or a list of them') },
+    description: 'Before editing a function, method, class, type or constant, lists what depends on it, directly and indirectly, and which tests cover it. Give a file to ask about everything in it, or several names to ask about one edit that touches them all.',
+    inputSchema: { name: z.union([z.string().min(1), z.array(z.string().min(1)).min(1).max(50)]).describe('A name such as "Store.update", a full id such as "src/store.ts#Store.update", a file such as "src/store.ts", or a list of them') },
     annotations: readOnly
-  }, ({ name }) => answer(async () => describe(await project.whatIf([...new Set(await Promise.all([name].flat().map((n) => pick(project, n))))]))));
+  }, ({ name }) => answer(async () => describe(await project.whatIf([...new Set((await Promise.all([name].flat().map((n) => pickAll(project, n)))).flat())]))));
 
   server.registerTool('fault_lines', {
     title: 'Where to be careful',
@@ -53,6 +54,18 @@ export function createMcp(project: Project): McpServer {
 
 export async function serveMcp(project: Project): Promise<void> {
   await createMcp(project).connect(new StdioServerTransport());
+}
+
+/** Turn what someone typed into ids: everything in a file when it is the path of one, typed from the top of the project or from `folder` inside it. */
+export async function pickAll(project: Project, name: string, folder = ''): Promise<string[]> {
+  const graph = await project.graph();
+  if (graph.nodes.has(name)) return [name];
+  const typed = path.isAbsolute(name) ? path.relative(project.root, name) : name;
+  for (const file of new Set([typed, path.join(folder, typed)].map((f) => path.normalize(f).split(path.sep).join('/')))) {
+    const inside = [...graph.nodes.values()].filter((n) => n.file === file).map((n) => n.id);
+    if (inside.length) return inside;
+  }
+  return [await pick(project, name)];
 }
 
 /** Turn what someone typed into one id, or explain which ones it could be. */

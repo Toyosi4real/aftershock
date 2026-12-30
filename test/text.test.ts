@@ -12,3 +12,11 @@ test('long lists are cut short, and say how much was left out', async (t) => {
   assert.match(short, /No test reaches\n {2}one .*\n {2}two .*\n {2}and 1 more\n/);
   assert.match(short, /Also changed.*\n {2}one\.css\n {2}three\.css\n {2}and 1 more$/);
 });
+
+test('a what-if about many things names the first few and counts the rest', async (t) => {
+  const { project } = await repo(t, { 'many.ts': [1, 2, 3, 4, 5, 6].map((n) => `export const v${n} = ${n};`).join('\n') });
+  const ids = [...(await project.graph()).nodes.keys()];
+  assert.equal((await project.whatIf(ids)).title, 'If v1, v2, v3 and 3 more changed');
+  assert.equal((await project.whatIf(ids.slice(0, 5))).title, 'If v1, v2, v3, v4 changed');
+  assert.equal((await project.whatIf(['many.ts#(file)'])).title, 'If many.ts changed');
+});
