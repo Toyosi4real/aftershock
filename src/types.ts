@@ -9,7 +9,7 @@ export interface Edge { from: string; to: string; line: number; sure: boolean }
 /** Text in the code that looks like the path of a code file. */
 export interface Mention { from: string; text: string; line: number }
 
-export interface Facts { nodes: Node[]; edges: Edge[]; warnings: string[]; mentions?: Mention[] }
+export interface Facts { nodes: Node[]; edges: Edge[]; warnings: string[]; mentions?: Mention[]; /** What each JavaScript or TypeScript file exports as its default, by file. */ defaults?: Record<string, string> }
 
 export interface Hit {
   id: string;

@@ -86,7 +86,7 @@ export async function readFacts(root: string, all: string[]): Promise<Facts> {
     optional('TypeScript', scripts, async () => readTypeScript(root, scripts))
   ])).flat();
   const facts: Facts = { nodes: parts.flatMap((p) => p.nodes), edges: parts.flatMap((p) => p.edges), warnings: [...warnings, ...parts.flatMap((p) => p.warnings)] };
-  facts.edges.push(...calledFromOutside(facts), ...namedInText(facts.nodes, parts.flatMap((p) => p.mentions ?? [])));
+  facts.edges.push(...calledFromOutside(facts), ...namedInText(facts.nodes, parts.flatMap((p) => p.mentions ?? []), new Map(parts.flatMap((p) => Object.entries(p.defaults ?? {})))));
   return facts;
 }
 
@@ -105,7 +105,7 @@ function calledFromOutside({ nodes, edges }: Facts): Edge[] {
 }
 
 /** Programs often start other files by path, even across languages. The path may be relative to the file, the project, or a folder known only when it runs. */
-function namedInText(nodes: Node[], mentions: Mention[]): Edge[] {
+function namedInText(nodes: Node[], mentions: Mention[], defaults: Map<string, string>): Edge[] {
   const loads = new Map(nodes.filter((n) => n.kind === 'file').map((n) => [n.file, n.id]));
   return mentions.flatMap(({ from, text, line }) => {
     const plain = path.posix.normalize(text).replace(/^(\.\.?\/)+/, '');
@@ -113,7 +113,8 @@ function namedInText(nodes: Node[], mentions: Mention[]): Edge[] {
     const endings = plain.includes('/') ? [...loads.keys()].filter((f) => f.endsWith(`/${plain}`)) : [];
     const file = [near, plain].find((f) => loads.has(f)) ?? (endings.length === 1 ? endings[0] : undefined);
     const to = file && loads.get(file);
-    return to && to !== from ? [{ from, to, line, sure: false }] : [];
+    // A program handed a file by its path, such as a test reporter or a plugin, calls what the file exports as its default.
+    return [to, file && defaults.get(file)].flatMap((id) => (id && id !== from ? [{ from, to: id, line, sure: false }] : []));
   });
 }
 

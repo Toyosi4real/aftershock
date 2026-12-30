@@ -21,6 +21,7 @@ export function readTypeScript(root: string, files: string[]): Facts {
 
   const nodes: Node[] = [];
   const mentions: Mention[] = [];
+  const defaults: Record<string, string> = {};
   const edges = new Map<string, Edge>();
   const owners = new Map<ts.Node, string>();
   const used = new Map<string, number>();
@@ -121,6 +122,10 @@ export function readTypeScript(root: string, files: string[]): Facts {
       const symbol = specifier && checker.getSymbolAtLocation(specifier);
       return symbol?.declarations?.find(ts.isSourceFile);
     };
+    const module = checker.getSymbolAtLocation(source);
+    const main = module && checker.tryGetMemberInModuleExports(ts.InternalSymbolName.Default, module);
+    const mainId = main && ownerOf((main.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(main) : main).declarations?.[0]);
+    if (mainId) defaults[file] = mainId;
     const use = (symbol: ts.Symbol | undefined, from: string, line: number): void => {
       if (!symbol) return;
       const real = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
@@ -217,7 +222,7 @@ export function readTypeScript(root: string, files: string[]): Facts {
     const mistake = program.getSyntacticDiagnostics(source).find((d) => d.code < 8000 || d.code > 8999);
     return mistake ? [`${file} has a mistake on line ${source.getLineAndCharacterOfPosition(mistake.start ?? 0).line + 1} and may be read wrongly: ${ts.flattenDiagnosticMessageText(mistake.messageText, ' ')}`] : [];
   });
-  return { nodes, edges: [...edges.values()], warnings, mentions };
+  return { nodes, edges: [...edges.values()], warnings, mentions, defaults };
 }
 
 /**

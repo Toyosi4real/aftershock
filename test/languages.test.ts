@@ -176,6 +176,13 @@ test('finds code loaded by name: pytest hooks, module names and scripts in anoth
   const helper = await project.whatIf(['plug/plugin.py#helper']);
   assert.equal(reached(helper).test_loads, '3?');
   assert.equal(reached(await project.whatIf(['tools/run.py#work'])).runs, '3?');
+  // A plugin given by its path has its default export called, but nothing says that the other exports are.
+  const plugin = await repo(t, {
+    'tools/reporter.mjs': 'export default async function* report(source) { yield line(source); }\nexport const line = (s) => String(s);\nexport const spare = () => 1;\n',
+    'app.test.ts': "import { spawnSync } from 'node:child_process';\nimport { test } from 'node:test';\ntest('reports', () => { spawnSync('node', ['--test-reporter', 'tools/reporter.mjs']); });\n"
+  });
+  assert.equal(reached(await plugin.project.whatIf(['tools/reporter.mjs#line'])).reports, '2?');
+  assert.equal(reached(await plugin.project.whatIf(['tools/reporter.mjs#spare'])).reports, undefined);
 });
 
 test('a value worked out while a file loads can stop everything that loads it', async (t) => {
