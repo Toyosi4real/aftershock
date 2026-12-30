@@ -69,6 +69,8 @@ export function App() {
     return () => { live = false; };
   }, [version, focus]);
 
+  // With several projects open, the tabs of the browser say which is which.
+  useEffect(() => { document.title = info ? `${info.name} · Aftershock` : 'Aftershock'; }, [info?.name]);
   const ranking = 'lines' in focus;
   const calm = !ranking && report !== null && report.changes.length === 0;
   const since = 'base' in focus ? focus.base : null;
