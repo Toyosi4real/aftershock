@@ -22,7 +22,7 @@ Options
   --base <ref>       Compare with a commit or branch (default: HEAD). "main..." means where this branch left main
   --json             Print the full report as JSON
   --strict           Exit with 1 if changed code has no test
-  --limit <number>   How many fault lines to list (default: 15)
+  --limit <number>   How many entries to list (default: 15 fault lines, or 25 in each list of a report)
   --port <number>    Port for "open" (default: 4242)`;
 
 const EXAMPLES: Record<string, string> = { '--repo': '--repo ~/code/my-project', '--base': '--base main', '--port': '--port 4300', '--limit': '--limit 5' };
@@ -31,7 +31,7 @@ function readArgs() {
   try {
     return parseArgs({
       allowPositionals: true,
-      options: { repo: { type: 'string', default: '.' }, base: { type: 'string', default: 'HEAD' }, port: { type: 'string', default: '4242' }, limit: { type: 'string', default: '15' }, json: { type: 'boolean' }, strict: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } }
+      options: { repo: { type: 'string', default: '.' }, base: { type: 'string', default: 'HEAD' }, port: { type: 'string', default: '4242' }, limit: { type: 'string' }, json: { type: 'boolean' }, strict: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } }
     });
   } catch (error) {
     // Node's own words here are about how to escape a dash, which is rarely the problem.
@@ -54,8 +54,9 @@ async function main(): Promise<void> {
   if (command === 'what-if' && !name) throw new Error('Say what would change, for example: aftershock what-if Store.update');
   const port = Number(values.port);
   if (command === 'open' && !(Number.isInteger(port) && port >= 1 && port <= 65535)) throw new Error(`--port must be a number from 1 to 65535, not "${values.port}"`);
-  const limit = Number(values.limit);
-  if (command === 'fault-lines' && !(Number.isInteger(limit) && limit >= 1)) throw new Error(`--limit must be a whole number from 1 up, not "${values.limit}"`);
+  // Fault lines are a ranking to read from the top. A report's lists are cut later, so more of each fits.
+  const limit = Number(values.limit ?? (command === 'fault-lines' ? 15 : 25));
+  if (values.limit !== undefined && !(Number.isInteger(limit) && limit >= 1)) throw new Error(`--limit must be a whole number from 1 up, not "${values.limit}"`);
   const project = new Project(await findRoot(values.repo));
   if (command === 'mcp') return serveMcp(project);
   if (command === 'open') {
@@ -72,7 +73,7 @@ async function main(): Promise<void> {
     return console.log(values.json ? JSON.stringify(lines, null, 2) : describeLines(lines));
   }
   const report = command === 'check' ? await project.compare(values.base) : await project.whatIf([...new Set((await Promise.all(names.map((n) => pickAll(project, n, here)))).flat())]);
-  console.log(values.json ? JSON.stringify(report, null, 2) : describe(report));
+  console.log(values.json ? JSON.stringify(report, null, 2) : describe(report, limit, '. Raise --limit to see them'));
   if (values.strict && report.unwatched.length > 0) process.exitCode = 1;
 }
 
