@@ -12,13 +12,16 @@ function home(root: string, file: string, markers: string[]): string {
   }
 }
 
+/** The test runner a package names, or the one its workspace names further up, where shared tools are usually installed. */
 function runner(root: string, dir: string): string {
-  try {
-    const text = fs.readFileSync(path.join(root, dir, 'package.json'), 'utf8');
-    if (/"vitest"/.test(text)) return 'npx vitest run';
-    if (/"jest"/.test(text)) return 'npx jest';
-  } catch { /* no package.json */ }
-  return 'node --test';
+  for (let at = dir; ; at = path.dirname(at)) {
+    try {
+      const text = fs.readFileSync(path.join(root, at, 'package.json'), 'utf8');
+      if (/"vitest"/.test(text)) return 'npx vitest run';
+      if (/"jest"/.test(text)) return 'npx jest';
+    } catch { /* no package.json */ }
+    if (at === '.') return 'node --test';
+  }
 }
 
 /** Commands that run only these tests. JavaScript tests run by file, the others by name. */

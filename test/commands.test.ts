@@ -29,3 +29,17 @@ test('Go benchmarks are asked for by name, because "go test" skips them otherwis
   const ran = spawnSync(slow[0]!, { cwd: root, shell: true, encoding: 'utf8' });
   assert.match(ran.stdout, /BenchmarkSlow\S*\s+1\s/, ran.stdout + ran.stderr);
 });
+
+test('a package in a workspace uses the test runner installed at the top', async (t) => {
+  const TEST = "import { test } from 'vitest';\ntest('adds', () => {});\n";
+  const { root, project } = await repo(t, {
+    'package.json': '{ "workspaces": ["packages/*"], "devDependencies": { "vitest": "^3.0.0" } }',
+    'packages/app/package.json': '{ "name": "app" }',
+    'packages/app/test/app.test.ts': TEST,
+    'packages/old/package.json': '{ "name": "old", "devDependencies": { "jest": "^29.0.0" } }',
+    'packages/old/old.test.js': "test('old', () => {});\n",
+    'tools/plain.test.ts': "import { test } from 'node:test';\ntest('plain', () => {});\n"
+  });
+  const tests = (await project.facts()).nodes.filter((n) => n.kind === 'test');
+  assert.deepEqual(commandsFor(root, tests).sort(), ['(cd packages/app && npx vitest run test/app.test.ts)', '(cd packages/old && npx jest old.test.js)', 'npx vitest run tools/plain.test.ts']);
+});
