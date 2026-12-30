@@ -74,6 +74,30 @@ test('TypeScript: follows import aliases from a shared tsconfig, a base folder, 
   assert.deepEqual(reached(await plain.project.whatIf(['lib/src/deep.js#deep'])), { deep: '0', viaAlias: '1' });
 });
 
+test('TypeScript: a package of the same workspace is followed into its source, built and installed or not', async (t) => {
+  const { root, project, write } = await repo(t, {
+    '.gitignore': 'node_modules\ndist\n',
+    'packages/core/package.json': '{ "name": "@acme/core", "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" }, "./tools/*": "./dist/tools/*.js" } }',
+    'packages/core/src/index.ts': "export { add } from './add.ts';\n",
+    'packages/core/src/add.ts': 'export const add = (n: number) => n + 1;\n',
+    'packages/core/src/tools/shout.ts': 'export const shout = (s: string) => s.toUpperCase();\n',
+    'packages/plain/package.json': '{ "name": "plain", "main": "lib/main.js" }',
+    'packages/plain/src/main.ts': 'export const plain = () => 1;\n',
+    'packages/app/package.json': '{ "name": "app" }',
+    'packages/app/use.ts': "import { add } from '@acme/core';\nimport { shout } from '@acme/core/tools/shout';\nimport { plain } from 'plain';\nimport { gone } from '@acme/core/missing';\nexport const one = () => add(1);\nexport const two = () => shout('a');\nexport const three = () => plain() + gone;\n"
+  });
+  const check = async () => {
+    assert.deepEqual(reached(await project.whatIf(['packages/core/src/add.ts#add'])), { add: '0', one: '1' });
+    assert.deepEqual(reached(await project.whatIf(['packages/core/src/tools/shout.ts#shout'])), { shout: '0', two: '1' });
+    assert.deepEqual(reached(await project.whatIf(['packages/plain/src/main.ts#plain'])), { plain: '0', three: '1' });
+  };
+  await check();
+  // Installed and built, the import leads to the build, which is not what anyone edits.
+  await write({ 'packages/core/dist/index.js': 'export const add = (n) => n + 1;\n', 'packages/core/dist/index.d.ts': 'export declare const add: (n: number) => number;\n', 'node_modules/@acme/keep': '', 'packages/app/other.ts': 'export {};\n' });
+  await fs.symlink('../../packages/core', path.join(root, 'node_modules/@acme/core'));
+  await check();
+});
+
 test('JavaScript: require is an import, so a required file that fails to load stops the files that need it', async (t) => {
   const FILES = {
     'lib/rates.js': 'const table = build();\nfunction build() { return { vat: 0.2 }; }\nfunction rate(name) { return table[name]; }\nmodule.exports = { rate, other: require("./other.js") };\n',

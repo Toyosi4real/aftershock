@@ -17,7 +17,7 @@ const OPTIONS: ts.CompilerOptions = {
 /** Read functions, classes, tests and what each one uses, with names resolved by the TypeScript checker. */
 export function readTypeScript(root: string, files: string[]): Facts {
   const host = ts.createCompilerHost(OPTIONS);
-  host.resolveModuleNameLiterals = resolver(root, host);
+  host.resolveModuleNameLiterals = resolver(root, files, host);
   const program = ts.createProgram(files.map((f) => path.join(root, f)), OPTIONS, host);
   const checker = program.getTypeChecker();
 
@@ -228,7 +228,7 @@ export function readTypeScript(root: string, files: string[]): Facts {
 }
 
 /** Finds the file an import means, with the aliases of the package the importing file belongs to. */
-function resolver(root: string, host: ts.CompilerHost): NonNullable<ts.CompilerHost['resolveModuleNameLiterals']> {
+function resolver(root: string, files: string[], host: ts.CompilerHost): NonNullable<ts.CompilerHost['resolveModuleNameLiterals']> {
   interface Rules { options: ts.CompilerOptions; cache: ts.ModuleResolutionCache }
   const rules = (options: ts.CompilerOptions): Rules => ({ options, cache: ts.createModuleResolutionCache(root, host.getCanonicalFileName, options) });
   const plain = rules(OPTIONS);
@@ -244,10 +244,61 @@ function resolver(root: string, host: ts.CompilerHost): NonNullable<ts.CompilerH
     }
     return found;
   };
+  const own = new Set(files.map((f) => path.join(root, f)));
+  let packages: Map<string, { folder: string; json: PackageJson }> | undefined;
   return (names, from, redirect, _options, source) => {
     const { options, cache } = rulesFor(path.dirname(path.resolve(from)));
-    return names.map((n) => ts.resolveModuleName(n.text, from, options, host, cache, redirect, ts.getModeForUsageLocation(source, n, options)));
+    return names.map((n) => {
+      const found = ts.resolveModuleName(n.text, from, options, host, cache, redirect, ts.getModeForUsageLocation(source, n, options));
+      if (found.resolvedModule && own.has(path.normalize(found.resolvedModule.resolvedFileName))) return found;
+      const name = /^(?:@[^/]+\/)?[^./@#][^/]*/.exec(n.text)?.[0];
+      const at = name === undefined ? undefined : (packages ??= packagesOf(root, files)).get(name);
+      const file = at && sourceOf(at.folder, at.json, `.${n.text.slice(name!.length)}`, own);
+      return file ? { resolvedModule: { resolvedFileName: file, extension: path.extname(file), isExternalLibraryImport: false } } : found;
+    });
   };
+}
+
+interface PackageJson { name?: unknown; exports?: unknown; source?: unknown; module?: unknown; main?: unknown; types?: unknown }
+
+/** The packages kept in this project, by name. */
+function packagesOf(root: string, files: string[]): Map<string, { folder: string; json: PackageJson }> {
+  const folders = new Set<string>();
+  for (const f of files) for (let dir = path.dirname(f); !folders.has(dir); dir = path.dirname(dir)) folders.add(dir);
+  const found = new Map<string, { folder: string; json: PackageJson }>();
+  for (const dir of folders) {
+    const folder = path.join(root, dir);
+    try {
+      const json = JSON.parse(ts.sys.readFile(path.join(folder, 'package.json')) ?? 'null') as PackageJson | null;
+      if (typeof json?.name === 'string') found.set(json.name, { folder, json });
+    } catch { /* not a package that can be read */ }
+  }
+  return found;
+}
+
+/**
+ * The code behind one entry of a package in the same project. Its package.json usually names what the build makes,
+ * such as `dist/index.js`, which may not exist and is not what anyone edits. So look for the source it is made from.
+ */
+function sourceOf(folder: string, json: PackageJson, entry: string, own: Set<string>): string | undefined {
+  const texts = (v: unknown): string[] => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v).flatMap(texts) : []);
+  const exports = json.exports && typeof json.exports === 'object' && Object.keys(json.exports).some((k) => k.startsWith('.')) ? json.exports as Record<string, unknown> : { '.': json.exports };
+  const targets = Object.entries(exports).flatMap(([key, value]) => {
+    const [before, after] = key.split('*') as [string, string?];
+    if (after === undefined) return key === entry ? texts(value) : [];
+    return entry.startsWith(before) && entry.endsWith(after) && entry.length >= key.length ? texts(value).map((t) => t.replaceAll('*', entry.slice(before.length, entry.length - after.length))) : [];
+  });
+  if (entry === '.') targets.push(...[json.source, json.module, json.main, json.types].flatMap(texts), 'index');
+  else targets.push(entry);
+  for (const target of targets) {
+    const plain = path.posix.normalize(target).replace(/(\.d)?\.[cm]?[jt]sx?$/, '');
+    const bare = plain.replace(/^(dist|build|lib|out)\/((esm|cjs|types)\/)?/, '');
+    for (const base of [plain, `src/${bare}`, bare]) for (const name of [base, `${base}/index`]) for (const end of ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']) {
+      const file = path.join(folder, name + end);
+      if (own.has(file)) return file;
+    }
+  }
+  return undefined;
 }
 
 /**
