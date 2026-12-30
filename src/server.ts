@@ -12,6 +12,9 @@ const HEADERS = {
   'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'cache-control': 'no-store'
 };
 
+/** Longer code is cut short, and the page says by how much. */
+const MOST_LINES = 400;
+
 /** Serves the map and its data to this computer only. It can read the project and change nothing. */
 export function createServer(project: Project, dist = DIST): http.Server {
   const answers: Record<string, (q: URLSearchParams) => Promise<unknown>> = {
@@ -38,7 +41,10 @@ export function createServer(project: Project, dist = DIST): http.Server {
       if (!node) throw new Error('That code no longer exists');
       const lines = (await fs.readFile(path.join(project.root, node.file), 'utf8')).split('\n');
       const first = Math.max(1, node.start);
-      return { first, lines: lines.slice(first - 1, Math.min(node.end, first + 399)) };
+      // A file's last line break is not a line of its own.
+      const last = Math.min(node.end, lines.at(-1) === '' ? lines.length - 1 : lines.length);
+      const shown = lines.slice(first - 1, Math.min(last, first + MOST_LINES - 1));
+      return { first, lines: shown, more: Math.max(0, last - first + 1 - shown.length) };
     }
   };
   return http.createServer(async (request, response) => {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Report } from '../../src/types.ts';
-import { label } from '../../src/text.ts';
+import { label, many } from '../../src/text.ts';
 import { api, type Code } from './api.ts';
 import { route } from './layout.ts';
 
@@ -41,6 +41,7 @@ export function Detail({ report, id, onSelect, onWhatIf, onClose }: { report: Re
       )}
       <section className="source" ref={body}>
         {typeof code === 'string' ? <p className="note">{code}</p> : code && <pre>{code.lines.map((line, i) => <div key={i} className={here.distance > 0 && code.first + i === here.line ? 'used' : ''}><i>{code.first + i}</i><code>{line || ' '}</code></div>)}</pre>}
+        {typeof code === 'object' && code !== null && code.more > 0 && <p className="note">and {many(code.more, 'more line')}, to line {code.first + code.lines.length + code.more - 1} of {node.file}</p>}
       </section>
       {!removed && here.distance > 0 && node.kind !== 'test' && node.kind !== 'file' && <footer><button className="main" onClick={() => onWhatIf(id)}>What if this changed instead?</button></footer>}
     </aside>
