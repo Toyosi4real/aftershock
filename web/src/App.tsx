@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FaultLines, Report } from '../../src/types.ts';
 import { label, many } from '../../src/text.ts';
 import { api, readFocus, writeFocus, type Focus, type Info } from './api.ts';
@@ -10,7 +10,8 @@ import { Search } from './Search.tsx';
 const TABS = ['code', 'tests', 'changes'] as const;
 type Tab = typeof TABS[number];
 /** Both keys open the search everywhere, but only Apple keyboards have a ⌘ to show. */
-const SHORTCUT = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K';
+const APPLE = /Mac|iPhone|iPad/.test(navigator.platform);
+const SHORTCUT = APPLE ? '⌘K' : 'Ctrl K';
 
 export function App() {
   const [info, setInfo] = useState<Info | null>(null);
@@ -149,12 +150,21 @@ function Findings({ report, selected, onPoint, onSelect }: { report: Report; sel
 }
 
 function Commands({ commands }: { commands: string[] }) {
-  const [copied, setCopied] = useState(false);
+  const [said, setSaid] = useState('');
+  const shown = useRef<HTMLPreElement>(null);
   const text = commands.join('\n');
+  const say = (words: string, time: number): void => { setSaid(words); setTimeout(() => setSaid(''), time); };
+  const copy = (): void => {
+    // A browser may refuse to copy, for one when the page is not in front. The command is then selected, so one more key copies it.
+    (navigator.clipboard?.writeText(text) ?? Promise.reject(new Error('No clipboard'))).then(() => say('Copied', 1500), () => {
+      getSelection()?.selectAllChildren(shown.current!);
+      say(`Selected. Press ${APPLE ? '⌘C' : 'Ctrl C'} to copy`, 4000);
+    });
+  };
   return (
     <div className="run">
-      <pre>{text}</pre>
-      <button className="main" onClick={() => navigator.clipboard.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}>{copied ? 'Copied' : 'Copy test command'}</button>
+      <pre ref={shown}>{text}</pre>
+      <button className="main" onClick={copy}><span aria-live="polite">{said || 'Copy test command'}</span></button>
     </div>
   );
 }
