@@ -199,6 +199,18 @@ test('Go: follows packages, methods, generics, interfaces and init', async (t) =
   assert.deepEqual((await project.whatIf(['svc/shop/disk.go#fill'])).tests.length, 2, 'init runs before every test in the package');
 });
 
+test('Go: a call through an interface written in place may land in any type that has its methods', async (t) => {
+  const { project } = await repo(t, {
+    'go.mod': 'module x\n',
+    'x.go': 'package x\n\ntype cat struct{}\n\nfunc (cat) Speak() int { return 1 }\n\ntype dog struct{}\n\nfunc (dog) Sleep() {}\n\nfunc Run(a interface{ Speak() int }) int { return a.Speak() }\n\ntype Zoo struct{ star interface{ Speak() int } }\n\nfunc (z Zoo) Show() int { return z.star.Speak() }\n',
+    'x_test.go': 'package x\n\nimport "testing"\n\nfunc TestRun(t *testing.T) { Run(nil) }\n\nfunc TestShow(t *testing.T) { Zoo{}.Show() }\n'
+  });
+  const speak = await project.whatIf(['x.go#cat.Speak']);
+  assert.deepEqual(names(speak, speak.tests), ['TestRun', 'TestShow']);
+  assert.equal(reached(speak).Run, '1?');
+  assert.deepEqual((await project.whatIf(['x.go#dog.Sleep'])).tests, []);
+});
+
 test('methods a library calls by itself are followed, even when the project also calls them by name', async (t) => {
   const { project } = await repo(t, {
     'go.mod': 'module x\n',

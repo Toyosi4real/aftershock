@@ -62,6 +62,13 @@ type reader struct {
 	packs    map[string]*pack
 	owner    map[types.Object]string
 	fakes    map[string]*types.Package
+	unnamed  []unnamed
+}
+
+// unnamed is an interface written where it is used, as in `func Run(d interface{ Do() })`, and the code it is written in.
+type unnamed struct {
+	face *types.Interface
+	in   string
 }
 
 var testName = regexp.MustCompile(`^(Test|Fuzz|Benchmark|Example)([^a-z]|$)`)
@@ -190,7 +197,7 @@ func (r *reader) check(p *pack) {
 		return
 	}
 	p.busy = true
-	p.info = &types.Info{Uses: map[*ast.Ident]types.Object{}, Defs: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+	p.info = &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Uses: map[*ast.Ident]types.Object{}, Defs: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
 	conf := types.Config{Importer: r, Error: func(error) {}, FakeImportC: true, IgnoreFuncBodies: false}
 	files := make([]*ast.File, len(p.units))
 	for i, u := range p.units {
@@ -413,6 +420,11 @@ func (r *reader) walk(p *pack, n ast.Node, from string) {
 		if id, ok := n.(*ast.Ident); ok {
 			r.link(from, r.owner[origin(p.info.Uses[id])], id.Pos(), true)
 		}
+		if i, ok := n.(*ast.InterfaceType); ok {
+			if face, ok := p.info.Types[i].Type.(*types.Interface); ok {
+				r.unnamed = append(r.unnamed, unnamed{face, from})
+			}
+		}
 		return true
 	})
 }
@@ -446,9 +458,15 @@ func (r *reader) implementations(order []string) {
 			}
 		}
 	}
+	all := r.unnamed
 	for _, f := range faces {
-		face, ok := f.Type().Underlying().(*types.Interface)
-		if !ok || face.NumMethods() == 0 {
+		if face, ok := f.Type().Underlying().(*types.Interface); ok {
+			all = append(all, unnamed{face, ""})
+		}
+	}
+	for _, f := range all {
+		face := f.face
+		if face.NumMethods() == 0 {
 			continue
 		}
 		for _, t := range named {
@@ -461,8 +479,13 @@ func (r *reader) implementations(order []string) {
 			}
 			for i := 0; set != nil && i < face.NumMethods(); i++ {
 				m := face.Method(i)
+				from := r.owner[m]
+				if from == "" {
+					// The methods have no place of their own, so whatever the interface is written in stands for them.
+					from = f.in
+				}
 				own := set.Lookup(m.Pkg(), m.Name()).Obj()
-				r.link(r.owner[m], r.owner[origin(own)], own.Pos(), false)
+				r.link(from, r.owner[origin(own)], own.Pos(), false)
 			}
 		}
 	}
