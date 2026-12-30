@@ -92,6 +92,24 @@ test('files that Git leaves out of archives are still compared', async (t) => {
   assert.deepEqual((await project.compare()).changes.map((c) => `${c.kind} ${c.node.name}`), ['removed nothing']);
 });
 
+test('"main..." compares with where the branch left main, so newer work on main is not blamed on the branch', async (t) => {
+  const { root, project, write } = await repo(t, SMALL);
+  git(root, 'checkout', '-qb', 'feature');
+  await write({ 'a.ts': SMALL['a.ts'].replace('return 0', 'return 7') });
+  git(root, 'commit', '-qam', 'on the branch');
+  git(root, 'checkout', '-q', 'main');
+  await write({ 'b.ts': SMALL['b.ts'].replace('return 1', 'return 4') });
+  git(root, 'commit', '-qam', 'on main');
+  git(root, 'checkout', '-q', 'feature');
+  assert.deepEqual((await project.compare('main')).changes.map((c) => c.node.name), ['lonely', 'b']);
+  const mine = await project.compare('main...');
+  assert.deepEqual([mine.title, mine.changes.map((c) => c.node.name)], ['Changes since main...', ['lonely']]);
+  await assert.rejects(project.compare('nope...'), /Git does not know "nope"/);
+  git(root, 'checkout', '-q', '--orphan', 'apart');
+  git(root, 'commit', '-qm', 'apart');
+  await assert.rejects(project.compare('main...'), /"main" and the code here share no history/);
+});
+
 test('works before the first commit', async (t) => {
   const { root, project } = await repo(t, SMALL);
   git(root, 'update-ref', '-d', 'HEAD');

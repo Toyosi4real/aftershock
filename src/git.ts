@@ -27,7 +27,16 @@ export async function findRoot(folder: string): Promise<string> {
   }
 }
 
+/** The commit a name stands for. "main..." stands for where this branch left main, as it does for `git diff`. */
 export async function commitOf(root: string, ref: string): Promise<string> {
+  if (ref.endsWith('...') && ref.length > 3) {
+    const other = await commitOf(root, ref.slice(0, -3));
+    try {
+      return (await git(root, 'merge-base', other, 'HEAD')).trim();
+    } catch {
+      throw new Error(`"${ref.slice(0, -3)}" and the code here share no history, so there is no point where they parted`);
+    }
+  }
   try {
     return (await git(root, 'rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`)).trim();
   } catch {

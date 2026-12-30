@@ -19,7 +19,7 @@ const HELP = `aftershock [command]
 
 Options
   --repo <folder>    The project to read (default: this folder)
-  --base <ref>       Compare with a commit or branch (default: HEAD)
+  --base <ref>       Compare with a commit or branch (default: HEAD). "main..." means where this branch left main
   --json             Print the full report as JSON
   --strict           Exit with 1 if changed code has no test
   --limit <number>   How many fault lines to list (default: 15)
