@@ -409,16 +409,24 @@ def flatten(body):
     """Top level statements, looking inside `if` and `try` blocks where imports and fallbacks often live."""
     for node in body:
         if isinstance(node, ast.If) and not is_main(node):
+            yield head(node.test)
             yield from flatten(node.body)
             yield from flatten(node.orelse)
         elif isinstance(node, ast.Try):
             yield from flatten(node.body)
             for h in node.handlers:
+                if h.type:
+                    yield head(h.type)
                 yield from flatten(h.body)
             yield from flatten(node.orelse)
             yield from flatten(node.finalbody)
         else:
             yield node
+
+
+def head(value):
+    """What a block tests or opens before its body runs, as a statement of its own. It belongs to the file."""
+    return ast.copy_location(ast.Expr(value=value), value)
 
 
 def is_main(node):

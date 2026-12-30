@@ -133,6 +133,16 @@ test('Python: follows imports, inheritance, attributes, return types and pytest 
   assert.equal(reached(await project.whatIf(['lib/src/shop/store.py#Store.close']))['Shop.__exit__'], '1');
 });
 
+test('Python: the condition of a block at the top of a file is part of the file', async (t) => {
+  const TOP = 'from flags import ready, Lost\n\nif ready(1):\n    LIMIT = 1\nelse:\n    LIMIT = 2\n\ntry:\n    SIZE = 1\nexcept Lost:\n    SIZE = 2\n';
+  const { project, write } = await repo(t, {
+    'flags.py': 'class Lost(Exception):\n    pass\n\ndef ready(n):\n    return n > 0\n', 'top.py': TOP, 'test_top.py': 'import top\n\ndef test_top():\n    pass\n'
+  });
+  for (const id of ['flags.py#ready', 'flags.py#Lost']) { const r = await project.whatIf([id]); assert.deepEqual(names(r, r.tests), ['test_top'], id); }
+  await write({ 'top.py': TOP.replace('ready(1)', 'ready(2)') });
+  assert.deepEqual((await project.compare()).changes.map((c) => c.id), ['top.py#(file)']);
+});
+
 test('Python: finds tests in a class inside a class, and code that uses the inner class', async (t) => {
   const { project } = await repo(t, {
     'shape.py': 'def area(n):\n    return n * n\n\nclass Shape:\n    class Size:\n        def of(self, n):\n            return area(n)\n\ndef measure():\n    return Shape.Size().of(2)\n',
