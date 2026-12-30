@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { test } from 'node:test';
 import { ask } from '../src/project.ts';
+import { describe } from '../src/text.ts';
 import { names, reached, repo } from './helpers.ts';
 
 test('TypeScript: follows calls through re-exports, renames, namespaces, methods and interfaces', async (t) => {
@@ -129,6 +132,16 @@ test('a file with a mistake becomes a warning, and the rest is still read', asyn
   assert.ok(facts.nodes.some((n) => n.id === 'd.ts#half'));
   const flow = await repo(t, { 'typed.js': 'export function typed(n: number): number { return n; }\n' });
   assert.deepEqual((await flow.project.facts()).warnings, [], 'types written in a JavaScript file are not a mistake worth a warning');
+});
+
+test('changed code that cannot be read is listed with the files that cannot be traced', async (t) => {
+  const { root, project, write } = await repo(t, { 'a.py': 'def a():\n    return 1\n', 'b.py': 'def b():\n    return 2\n', 'gone.py': 'def gone():\n    pass\n' });
+  await write({ 'a.py': 'def a(:\n', 'b.py': 'def b():\n    return 3\n', 'new.go': 'package\n' });
+  await fs.rm(path.join(root, 'gone.py'));
+  const r = await project.compare();
+  assert.deepEqual(r.changes.map((c) => `${c.kind} ${c.id}`).sort(), ['edited b.py#b', 'removed a.py#a', 'removed gone.py#gone']);
+  assert.deepEqual(r.untraced, ['a.py', 'new.go']);
+  assert.match(describe(r), /Also changed, but cannot be traced\. Run every test if these matter\n {2}a\.py\n {2}new\.go\n\nWarning: a\.py could not be read/);
 });
 
 test('a language reader that fails always says why', async () => {

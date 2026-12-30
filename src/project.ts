@@ -170,7 +170,11 @@ export class Project {
     const removed = new Map(changes.filter((c) => c.kind === 'removed').map((c) => [c.id, c.node]));
     const graph = new Graph({ nodes: [...now.nodes, ...removed.values()], edges: [...now.edges, ...before.edges.filter((e) => removed.has(e.to))] });
     const title = changes.length === 0 ? 'Nothing that can break has changed' : `Changes since ${base}`;
-    return this.#report(title, graph, changes, files.filter((f) => !isCode(f) && !HARMLESS.test(f)), now.warnings);
+    // Changed code that could not be read, for a mistake in it or a missing language, must not drop out of the report unseen.
+    const read = new Set(now.nodes.map((n) => n.file));
+    const there = await Promise.all(files.map((f) => fs.lstat(path.join(this.root, f)).then((s) => s.isFile(), () => false)));
+    const untraced = files.filter((f, i) => (isCode(f) ? there[i] && !read.has(f) : !HARMLESS.test(f)));
+    return this.#report(title, graph, changes, untraced, now.warnings);
   }
 
   /** What could break if these were changed. */
