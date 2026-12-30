@@ -27,10 +27,10 @@ export function createMcp(project: Project): McpServer {
 
   server.registerTool('what_if', {
     title: 'What if this changed',
-    description: 'Before editing a function, method, class, type or constant, lists what depends on it, directly and indirectly, and which tests cover it.',
-    inputSchema: { name: z.string().min(1).describe('A name such as "Store.update", or a full id such as "src/store.ts#Store.update"') },
+    description: 'Before editing a function, method, class, type or constant, lists what depends on it, directly and indirectly, and which tests cover it. Give several names to ask about one edit that touches them all.',
+    inputSchema: { name: z.union([z.string().min(1), z.array(z.string().min(1)).min(1).max(50)]).describe('A name such as "Store.update", a full id such as "src/store.ts#Store.update", or a list of them') },
     annotations: readOnly
-  }, ({ name }) => answer(async () => describe(await project.whatIf([await pick(project, name)]))));
+  }, ({ name }) => answer(async () => describe(await project.whatIf([...new Set(await Promise.all([name].flat().map((n) => pick(project, n))))]))));
 
   server.registerTool('fault_lines', {
     title: 'Where to be careful',

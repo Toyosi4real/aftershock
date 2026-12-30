@@ -177,6 +177,9 @@ test('coding agents get the same answers over MCP', async (t) => {
   assert.match((await call('check_changes', {})).text, /edited {2}b .*node --test a\.test\.ts/s);
   assert.match((await call('find_code', { query: 'lone' })).text, /a\.ts#lonely {2}line 4/);
   assert.equal((await call('what_if', { name: 'missing' })).failed, true);
+  assert.match((await call('what_if', { name: 'lonely' })).text, /^If lonely changed: 1 change, 0 other places could break/);
+  assert.match((await call('what_if', { name: ['b', 'lonely', 'a.ts#lonely'] })).text, /^If b, lonely changed: 2 changes, 1 other place could break/);
+  assert.deepEqual(await call('what_if', { name: ['b', 'missing'] }), { text: 'Nothing is called "missing"', failed: true });
 });
 
 test('the server only answers this computer and only shows code it has read', async (t) => {
