@@ -145,6 +145,9 @@ class Reader:
                     rest.append(node)
             elif not isinstance(node, (ast.Import, ast.ImportFrom)):
                 rest.append(node)
+        # Words at the top of a file are a comment, like the ones at the top of a function.
+        if rest and rest[0] is module.tree.body[0] and is_doc(rest[0]):
+            rest = rest[1:]
         whole = self.add(module, module.tree, "(file)", "file", rest)
         module.whole = whole
         self.nodes[whole]["start"] = 1
@@ -411,9 +414,13 @@ def is_fixture(node):
     return (node.attr if isinstance(node, ast.Attribute) else getattr(node, "id", "")) == "fixture"
 
 
+def is_doc(node):
+    return isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
+
+
 def strip_doc(node):
     body = getattr(node, "body", None)
-    if isinstance(node, FUNCS + (ast.ClassDef,)) and body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) and isinstance(body[0].value.value, str):
+    if isinstance(node, FUNCS + (ast.ClassDef,)) and body and is_doc(body[0]):
         fields = {f: getattr(node, f, []) for f in node._fields}
         fields["body"] = body[1:]
         return type(node)(**fields)

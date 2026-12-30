@@ -36,6 +36,15 @@ test('quote style and a comma after the last item are layout, but different text
   assert.deepEqual((await project.compare()).changes.map((c) => c.node.name), ['greet', 'holes']);
 });
 
+test('Python: the words at the top of a file, class or function are comments', async (t) => {
+  const TOOL = '"""Does things."""\nimport os\n\nclass Tool:\n    """A tool."""\n    def run(self):\n        """Runs."""\n        return os.name\n\nprint("ready")\n';
+  const { project, write } = await repo(t, { 'tool.py': TOOL });
+  await write({ 'tool.py': TOOL.replace('Does things.', 'Does other things.\n\nAt length.\n').replace('A tool', 'One tool').replace('Runs', 'Runs it') });
+  assert.deepEqual((await project.compare()).changes, []);
+  await write({ 'tool.py': TOOL.replace('ready', 'steady') });
+  assert.deepEqual((await project.compare()).changes.map((c) => c.node.name), ['(file)']);
+});
+
 test('finds edits, additions and removals, with what still depends on removed code', async (t) => {
   const { project, write } = await repo(t, SMALL);
   await write({ 'b.ts': 'export function b() { return 9; }\nexport function fresh() { return 3; }\n', 'style.css': 'b{}', 'README.md': 'x' });
