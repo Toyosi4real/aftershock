@@ -9,6 +9,7 @@ import { faultLines } from './faultlines.ts';
 import { changedFiles, commitOf, git, listFiles, withSnapshot } from './git.ts';
 import { Graph, changesBetween } from './graph.ts';
 import { readHistory } from './history.ts';
+import { many } from './text.ts';
 import type { Change, Edge, FaultLines, Facts, Mention, Node, Report } from './types.ts';
 import { readTypeScript } from './typescript.ts';
 
@@ -170,12 +171,13 @@ export class Project {
     const changes = changesBetween(before, now).filter((c) => touched.has(c.node.file));
     const removed = new Map(changes.filter((c) => c.kind === 'removed').map((c) => [c.id, c.node]));
     const graph = new Graph({ nodes: [...now.nodes, ...removed.values()], edges: [...now.edges, ...before.edges.filter((e) => removed.has(e.to))] });
-    const title = changes.length === 0 ? 'Nothing that can break has changed' : `Changes since ${base}`;
     // Changed code that could not be read, for a mistake in it or a missing language, must not drop out of the report unseen.
     const read = new Set(now.nodes.map((n) => n.file));
     const there = await Promise.all(files.map((f) => fs.lstat(path.join(this.root, f)).then((s) => s.isFile(), () => false)));
     const unread = files.filter((f, i) => isCode(f) && there[i] && !read.has(f));
     const untraced = files.filter((f) => unread.includes(f) || (!isCode(f) && !HARMLESS.test(f)));
+    // With code nobody could read, saying that nothing has changed would be a guess.
+    const title = changes.length > 0 ? `Changes since ${base}` : unread.length > 0 ? `${many(unread.length, 'changed code file')} could not be read, so what could break is not known` : 'Nothing that can break has changed';
     return this.#report(title, graph, changes, untraced, unread, now.warnings);
   }
 

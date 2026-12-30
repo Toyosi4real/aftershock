@@ -101,7 +101,7 @@ export function App() {
       {report && (ranking ? lines !== null : !calm) && <Quake report={report} selected={selected} pointed={pointed} onPoint={setPointed} onSelect={setSelected} />}
       {ranking && lines && <Lines all={lines} at={chosen} onPick={(id) => go({ lines: id })} onOpen={(id) => go({ ids: [id] })} />}
       {report && !calm && !ranking && <Findings report={report} selected={selected} onPoint={setPointed} onSelect={setSelected} />}
-      {report && calm && info && <Calm info={info} lines={lines} since={since ?? 'HEAD'} untraced={report.untraced} onPick={(id) => go({ lines: id })} />}
+      {report && calm && info && <Calm info={info} lines={lines} since={since ?? 'HEAD'} untraced={report.untraced} unread={report.unread} warnings={report.warnings} onPick={(id) => go({ lines: id })} />}
       {(ranking ? !lines : !report) && !error && !lost && <p className="loading">Reading the code...</p>}
       {report && selected && report.nodes[selected] && <Detail report={report} id={selected} onSelect={setSelected} onWhatIf={(id) => go({ ids: [id] })} onClose={() => setSelected(null)} />}
       {searching && <Search onPick={(id) => go({ ids: [id] })} onClose={() => setSearching(false)} />}
@@ -115,14 +115,17 @@ function Findings({ report, selected, onPoint, onSelect }: { report: Report; sel
   const code = report.hits.filter((h) => h.distance > 0 && kindOf(h.id) !== 'test');
   const tests = report.hits.filter((h) => report.tests.includes(h.id));
   const changed = report.hits.filter((h) => h.distance === 0);
+  // The unread ones have a warning of their own.
+  const others = report.untraced.filter((f) => !report.unread.includes(f));
   const imagined = !report.title.startsWith('Changes since');
   const lists: Record<Tab, typeof code> = { code, tests, changes: changed };
   return (
     <section className="findings">
       <div className="verdict">
-        <h1>{code.length === 0 ? 'Nothing else depends on this' : `${many(code.length, 'place')} could break`}</h1>
+        <h1>{code.length === 0 ? (report.unread.length > 0 ? 'Not everything could be read' : 'Nothing else depends on this') : `${many(code.length, 'place')} could break`}</h1>
         <p>{imagined ? report.title : `${many(report.changes.length, 'change')} since ${sinceWords(report.title.slice(14))}`}. {report.tests.length === 0 ? 'No test would notice.' : `${report.tests.length} of ${report.totalTests} tests would notice.`}</p>
       </div>
+      {report.unread.length > 0 && <div className="warn"><strong>{many(report.unread.length, 'changed code file')} could not be read</strong><span>What {report.unread.length === 1 ? 'it' : 'they'} could break is missing here: {report.unread.slice(0, 3).join(', ')}{report.unread.length > 3 && ` and ${report.unread.length - 3} more`}</span></div>}
       {report.unwatched.length > 0 && <div className="warn"><strong>No test reaches {report.unwatched.length === 1 ? 'this change' : `${report.unwatched.length} changes`}</strong>{report.unwatched.slice(0, 4).map((id) => <button key={id} onClick={() => onSelect(id)}>{label(report.nodes[id]!)}</button>)}{report.unwatched.length > 4 && <span>and {report.unwatched.length - 4} more</span>}</div>}
       <div className="tabs" role="tablist" aria-label="What the change reaches" onKeyDown={(e) => {
         // The arrow keys move between tabs, as they do in any set of tabs, and Tab goes on to the list.
@@ -141,10 +144,10 @@ function Findings({ report, selected, onPoint, onSelect }: { report: Report; sel
         ))}
         {lists[tab].length === 0 && <li className="note">{tab === 'tests' ? 'No test leads here. A mistake would go unseen.' : 'Nothing here.'}</li>}
       </ul>
-      {(report.commands.length > 0 || report.untraced.length > 0 || report.warnings.length > 0) && (
+      {(report.commands.length > 0 || others.length > 0 || report.warnings.length > 0) && (
         <footer>
           {report.commands.length > 0 && <Commands commands={report.commands} />}
-          {report.untraced.length > 0 && <p className="note" title={report.untraced.join('\n')}>{many(report.untraced.length, 'other changed file')} cannot be traced, such as {report.untraced[0]}.</p>}
+          {others.length > 0 && <p className="note" title={others.join('\n')}>{many(others.length, 'other changed file')} cannot be traced, such as {others[0]}.</p>}
           {report.warnings.map((w) => <p key={w} className="note">{w}</p>)}
         </footer>
       )}
@@ -173,12 +176,15 @@ function Commands({ commands }: { commands: string[] }) {
 }
 
 /** With no changes there is no quake to show, so show where one would do the most damage. */
-function Calm({ info, lines, since, untraced, onPick }: { info: Info; lines: FaultLines | null; since: string; untraced: string[]; onPick(id: string | null): void }) {
+function Calm({ info, lines, since, untraced, unread, warnings, onPick }: { info: Info; lines: FaultLines | null; since: string; untraced: string[]; unread: string[]; warnings: string[]; onPick(id: string | null): void }) {
   const faults = lines?.lines.slice(0, 9) ?? [];
   return (
     <main className="quiet">
-      <h1>All quiet</h1>
-      <p className="lead">No code has changed since {sinceWords(since)}. {untraced.length > 0 && `${many(untraced.length, 'other file')} changed, such as ${untraced[0]}. `}Edit a file and the map appears here.</p>
+      <h1>{unread.length > 0 ? 'Not everything could be read' : 'All quiet'}</h1>
+      {unread.length > 0 ? <>
+        <p className="lead">{many(unread.length, 'changed code file')} could not be read, so what could break is not known. Run every test.</p>
+        <ul className="unread">{(warnings.length > 0 ? warnings : unread).slice(0, 6).map((w) => <li key={w}>{w}</li>)}</ul>
+      </> : <p className="lead">No code has changed since {sinceWords(since)}. {untraced.length > 0 && `${many(untraced.length, 'other file')} changed, such as ${untraced[0]}. `}Edit a file and the map appears here.</p>}
       {faults.length > 0 && <><h2>Where a change is most dangerous</h2>
       <ol className="faults">{faults.map((f) => (
         <li key={f.id}><button onClick={() => onPick(f.id)} title={f.why}>

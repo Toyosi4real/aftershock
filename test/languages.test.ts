@@ -269,6 +269,14 @@ test('changed code that cannot be read is listed with the files that cannot be t
   assert.match(describe(r), /Also changed, but cannot be traced\. Run every test if these matter\n {2}a\.py\n {2}new\.go\n\nWarning: a\.py could not be read/);
 });
 
+test('a change that could not be read is not called no change', async (t) => {
+  const { project, write } = await repo(t, { 'a.py': 'def a():\n    return 1\n', 'b.py': 'def b():\n    pass\n', 'c.py': 'def (\n' });
+  assert.equal((await project.compare()).title, 'Nothing that can break has changed');
+  await write({ 'c.py': 'def ((\n' });
+  const r = await project.compare();
+  assert.deepEqual([r.title, r.unread], ['1 changed code file could not be read, so what could break is not known', ['c.py']]);
+});
+
 test('a language reader that fails always says why', async () => {
   const node = (code: string) => ask(process.execPath, ['-e', code], {});
   await assert.rejects(node('console.error("first\\nlast line"); process.exit(1)'), /^Error: last line$/);
