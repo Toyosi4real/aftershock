@@ -256,8 +256,9 @@ function resolver(root: string, host: ts.CompilerHost): NonNullable<ts.CompilerH
  */
 function aliases(folder: string): ts.CompilerOptions | undefined {
   const file = ['tsconfig.json', 'jsconfig.json'].map((name) => path.join(folder, name)).find((f) => ts.sys.fileExists(f));
-  const own = file && aliasesIn(file);
-  if (own || !file) return own;
+  if (!file) return undefined;
+  const own = aliasesIn(file);
+  if (own) return own;
   // A project made with Vite keeps only references in tsconfig.json, and the settings in tsconfig.app.json beside it.
   const references = (ts.readConfigFile(file, ts.sys.readFile).config as { references?: unknown } | undefined)?.references;
   for (const r of Array.isArray(references) ? references as { path?: unknown }[] : []) {
