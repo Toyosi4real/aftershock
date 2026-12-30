@@ -6,6 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { pick } from '../src/mcp.ts';
 import { createServer } from '../src/server.ts';
 import type { Report } from '../src/types.ts';
 import { git, names, reached, repo } from './helpers.ts';
@@ -103,6 +104,18 @@ test('search puts exact names first', async (t) => {
   const graph = await project.graph();
   assert.deepEqual(graph.search('open').map((n) => n.name), ['Box.#open', 'Box.openAll', 'Box.reopen']);
   assert.deepEqual(graph.search(''), []);
+});
+
+test('a name shared by code and its test means the code, and two pieces of code are told apart by id', async (t) => {
+  const { project } = await repo(t, {
+    'tax.ts': 'export function tax() { return 1; }\nexport function total() { return tax(); }\n',
+    'other.ts': 'export function total() { return 2; }\n',
+    'tax.test.ts': "import { test } from 'node:test';\nimport { tax } from './tax.ts';\ntest('tax', () => { tax(); });\ntest('only a test', () => {});\n"
+  });
+  assert.equal(await pick(project, 'tax'), 'tax.ts#tax');
+  assert.equal(await pick(project, 'only a test'), 'tax.test.ts#only a test');
+  assert.equal(await pick(project, 'tax.test.ts#tax'), 'tax.test.ts#tax');
+  await assert.rejects(pick(project, 'total'), /"total" could be 2 things\. Use one of these ids:\n {2}other\.ts#total\n {2}tax\.ts#total$/);
 });
 
 test('the command line answers, and --strict fails when changed code has no test', async (t) => {

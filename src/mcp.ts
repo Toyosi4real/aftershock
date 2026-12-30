@@ -64,6 +64,9 @@ export async function pick(project: Project, name: string): Promise<string> {
   const exact = found.filter((n) => n.name === name);
   const close = exact.length ? exact : found.filter((n) => last(n.name) === name);
   if (close.length === 1) return close[0]!.id;
+  // A test is often named after the code it tests. Asked what would break, the code is what is meant.
+  const code = close.filter((n) => n.kind !== 'test');
+  if (code.length === 1) return code[0]!.id;
   if (close.length > 1) throw new Error(`"${name}" could be ${many(close.length, 'thing')}. Use one of these ids:\n${close.map((n) => `  ${n.id}`).join('\n')}`);
   throw new Error(`Nothing is called "${name}"${found.length ? `. Close names:\n${found.slice(0, 8).map((n) => `  ${label(n)}  ${n.id}`).join('\n')}` : ''}`);
 }
