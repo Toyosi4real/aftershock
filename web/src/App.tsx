@@ -7,7 +7,8 @@ import { Lines, cover } from './Lines.tsx';
 import { Quake } from './Quake.tsx';
 import { Search } from './Search.tsx';
 
-type Tab = 'code' | 'tests' | 'changes';
+const TABS = ['code', 'tests', 'changes'] as const;
+type Tab = typeof TABS[number];
 /** Both keys open the search everywhere, but only Apple keyboards have a ⌘ to show. */
 const SHORTCUT = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K';
 
@@ -117,8 +118,15 @@ function Findings({ report, selected, onPoint, onSelect }: { report: Report; sel
         <p>{imagined ? report.title : `${many(report.changes.length, 'change')} since ${report.title.slice(14) === 'HEAD' ? 'the last commit' : report.title.slice(14)}`}. {report.tests.length === 0 ? 'No test would notice.' : `${report.tests.length} of ${report.totalTests} tests would notice.`}</p>
       </div>
       {report.unwatched.length > 0 && <div className="warn"><strong>No test reaches {report.unwatched.length === 1 ? 'this change' : `${report.unwatched.length} changes`}</strong>{report.unwatched.slice(0, 4).map((id) => <button key={id} onClick={() => onSelect(id)}>{label(report.nodes[id]!)}</button>)}{report.unwatched.length > 4 && <span>and {report.unwatched.length - 4} more</span>}</div>}
-      <div className="tabs" role="tablist">{([['code', 'Could break', code.length], ['tests', 'Tests', tests.length], ['changes', 'Changed', changed.length]] as const).map(([id, name, n]) => <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>{name} <b>{n}</b></button>)}</div>
-      <ul className="list" role="tabpanel">
+      <div className="tabs" role="tablist" aria-label="What the change reaches" onKeyDown={(e) => {
+        // The arrow keys move between tabs, as they do in any set of tabs, and Tab goes on to the list.
+        const next = e.key === 'ArrowRight' ? TABS[(TABS.indexOf(tab) + 1) % TABS.length] : e.key === 'ArrowLeft' ? TABS[(TABS.indexOf(tab) + TABS.length - 1) % TABS.length] : e.key === 'Home' ? TABS[0] : e.key === 'End' ? TABS.at(-1) : undefined;
+        if (!next) return;
+        e.preventDefault();
+        setTab(next);
+        e.currentTarget.querySelector<HTMLElement>(`#tab-${next}`)?.focus();
+      }}>{([['code', 'Could break', code.length], ['tests', 'Tests', tests.length], ['changes', 'Changed', changed.length]] as const).map(([id, name, n]) => <button key={id} id={`tab-${id}`} role="tab" aria-selected={tab === id} aria-controls="reached" tabIndex={tab === id ? 0 : -1} onClick={() => setTab(id)}>{name} <b>{n}</b></button>)}</div>
+      <ul className="list" id="reached" role="tabpanel" aria-labelledby={`tab-${tab}`}>
         {lists[tab].map((h) => (
           <li key={h.id}><button className={selected === h.id ? 'on' : ''} onClick={() => onSelect(h.id)} onPointerEnter={() => onPoint(h.id)} onPointerLeave={() => onPoint(null)}>
             <i style={{ background: `var(--heat-${Math.min(6, h.distance)})` }} title={h.distance === 0 ? 'Changed' : `${many(h.distance, 'step')} away`}>{h.distance}</i>
