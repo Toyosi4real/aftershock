@@ -49,6 +49,29 @@ function runner(root: string, dir: string): string {
   }
 }
 
+const read = (file: string): string => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
+
+/** Whether these tests can run with the `unittest` that comes with Python, in a project that never mentions pytest. */
+function plainUnittest(root: string, dir: string, tests: Node[]): boolean {
+  for (const at of new Set([dir, '.'])) {
+    const folder = path.join(root, at);
+    const names = fs.readdirSync(folder);
+    if (names.some((n) => n === 'pytest.ini' || n === 'conftest.py')) return false;
+    if (names.some((n) => /^(pyproject\.toml|setup\.(py|cfg)|tox\.ini|Pipfile|.*requirements.*\.(txt|in))$/.test(n) && /pytest/.test(read(path.join(folder, n))))) return false;
+    if (['.venv', 'venv'].some((v) => fs.existsSync(path.join(folder, v, 'bin/pytest')))) return false;
+  }
+  // Tests outside a class, or in a class that is not a TestCase, are only found by pytest.
+  return [...new Set(tests.map((t) => t.file))].every((f) => { const text = read(path.join(root, f)); return /\bunittest\b/.test(text) && !/\bpytest\b/.test(text); })
+    && tests.every((t) => /^\w+\.\w+$/.test(t.name) && /^[\w/]+\.py$/.test(t.file));
+}
+
+/** The folder a test file's module name starts from: the first one up that is not a package. */
+function packageRoot(root: string, file: string): string {
+  let dir = path.posix.dirname(file);
+  while (dir !== '.' && fs.existsSync(path.join(root, dir, '__init__.py'))) dir = path.posix.dirname(dir);
+  return dir;
+}
+
 /** Commands that run only these tests. JavaScript tests run by file, the others by name. */
 export function commandsFor(root: string, tests: Node[]): string[] {
   // Brackets keep the change of folder to one line, so several lines can be pasted together.
@@ -56,14 +79,14 @@ export function commandsFor(root: string, tests: Node[]): string[] {
   const groups = new Map<string, Set<string>>();
   const add = (dir: string, command: string, argument: string): void => {
     const key = `${dir}\0${command}`;
-    groups.set(key, (groups.get(key) ?? new Set()).add(argument));
+    groups.set(key, (groups.get(key) ?? new Set()).add(quote(argument)));
   };
   const go = new Map<string, Set<string>>();
+  const python = new Map<string, Node[]>();
   for (const t of tests) {
     if (t.file.endsWith('.py')) {
       const dir = home(root, t.file, ['pyproject.toml', 'pytest.ini', 'setup.py', 'setup.cfg', 'tox.ini']);
-      const own = ['.venv/bin/python', 'venv/bin/python'].find((f) => fs.existsSync(path.join(root, dir, f)));
-      add(dir, `${own ?? 'python3'} -m pytest`, `${path.posix.relative(dir, t.file)}::${t.name.replaceAll('.', '::')}`);
+      python.set(dir, [...(python.get(dir) ?? []), t]);
     } else if (t.file.endsWith('.go')) {
       const dir = home(root, t.file, ['go.mod']);
       const folder = path.posix.relative(dir, path.posix.dirname(t.file));
@@ -75,8 +98,21 @@ export function commandsFor(root: string, tests: Node[]): string[] {
       add(dir, runner(root, dir), path.posix.relative(dir, t.file));
     }
   }
+  for (const [dir, list] of python) {
+    const own = ['.venv/bin/python', 'venv/bin/python'].find((f) => fs.existsSync(path.join(root, dir, f))) ?? 'python3';
+    const unittest = plainUnittest(root, dir, list);
+    for (const t of list) {
+      if (!unittest) { add(dir, `${own} -m pytest`, `${path.posix.relative(dir, t.file)}::${t.name.replaceAll('.', '::')}`); continue; }
+      const top = packageRoot(root, t.file);
+      const from = path.posix.relative(dir, top);
+      const name = `${path.posix.relative(top, t.file).slice(0, -3).replaceAll('/', '.')}.${t.name}`;
+      // A test folder that is not a package can only import the files beside it when unittest starts there.
+      if (from && !from.startsWith('..')) add(dir, `${own} -m unittest discover -s ${quote(from)} -p '*.py'`, `-k*${name}`);
+      else add(dir, `${own} -m unittest`, `${path.posix.relative(dir, t.file).slice(0, -3).replaceAll('/', '.')}.${t.name}`);
+    }
+  }
   return [
-    ...[...groups].map(([key, args]): [string, string] => [key, [...args].map(quote).join(' ')]),
+    ...[...groups].map(([key, args]): [string, string] => [key, [...args].join(' ')]),
     ...[...go].map(([key, names]): [string, string] => {
       // Plain "go test" never runs benchmarks, so the ones picked are asked for by name and run once.
       const bench = [...names].filter((n) => /^Benchmark([^a-z]|$)/.test(n));

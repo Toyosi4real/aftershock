@@ -71,3 +71,23 @@ test('Node tests are run with the options the package\'s own test script needs t
     'node --test --import tsx --test-timeout=60000 test/app.test.ts'
   ]);
 });
+
+test('Python tests written for unittest run without pytest, where nothing says that pytest is used', async (t) => {
+  const CASE = 'import unittest\nfrom beside import one\n\nclass AddTest(unittest.TestCase):\n    def test_one(self):\n        self.assertEqual(one(), 1)\n\n    def test_one_more(self):\n        self.fail("not picked")\n';
+  const { root, project, write } = await repo(t, {
+    'beside.py': 'def one():\n    return 1\n', 'test_top.py': CASE,
+    'tool/setup.py': '', 'tool/tests/beside.py': 'def one():\n    return 1\n', 'tool/tests/test_add.py': CASE,
+    'pack/setup.py': '', 'pack/tests/__init__.py': '', 'pack/tests/test_in.py': CASE.replace('from beside', 'from .beside'), 'pack/tests/beside.py': 'def one():\n    return 1\n'
+  });
+  const picked = async () => commandsFor(root, (await project.facts()).nodes.filter((n) => n.kind === 'test' && n.name.endsWith('test_one'))).sort();
+  const commands = await picked();
+  assert.deepEqual(commands, [
+    '(cd pack && python3 -m unittest tests.test_in.AddTest.test_one)',
+    "(cd tool && python3 -m unittest discover -s tests -p '*.py' '-k*test_add.AddTest.test_one')",
+    'python3 -m unittest test_top.AddTest.test_one'
+  ]);
+  for (const c of commands) { const ran = spawnSync(c, { cwd: root, shell: true, encoding: 'utf8' }); assert.match(ran.stderr, /Ran 1 test in[^]*OK/, c + ran.stderr); }
+  await write({ 'requirements-dev.txt': 'pytest==8.0\n' });
+  assert.equal((await picked()).at(-1), 'python3 -m pytest test_top.py::AddTest::test_one');
+  assert.ok((await picked()).every((c) => c.includes('pytest')), 'the top of the project speaks for its folders');
+});

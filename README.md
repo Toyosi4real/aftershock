@@ -123,7 +123,7 @@ It works offline, listens only on your own computer and never writes to your pro
 - It cannot see through network calls, generated code or names built while the program runs. Run every test before you release.
 - Changed settings, styles and data files are listed, not traced.
 - The fault line score is a rule of thumb. It has not been tested against real bugs the way test picking has.
-- JavaScript tests are run by file, with Vitest, Jest, Mocha or AVA where a package names one and with `node --test` otherwise. Python and Go tests are run by name.
+- JavaScript tests are run by file, with Vitest, Jest, Mocha or AVA where a package names one and with `node --test` otherwise. Python and Go tests are run by name, Python's with pytest, or with `unittest` in a project that uses it and never mentions pytest.
 - Python has no required types, so it follows fewer method calls there than in TypeScript or Go.
 
 ## Work on it
