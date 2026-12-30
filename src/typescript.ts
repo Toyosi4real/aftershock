@@ -110,6 +110,7 @@ export function readTypeScript(root: string, files: string[]): Facts {
     return undefined;
   };
   const byId = new Map(nodes.map((n) => [n.id, n]));
+  const byFile = Map.groupBy(nodes, (n) => n.file);
 
   // Second pass: hash each node's own code and record what it uses.
   for (const { file, source } of sources) {
@@ -117,7 +118,7 @@ export function readTypeScript(root: string, files: string[]): Facts {
     const lineOf = (pos: number): number => source.getLineAndCharacterOfPosition(pos).line + 1;
     const imports = new Map<string, string>();
     const own = new Map<string, string[]>();
-    const declared = [...byId.values()].filter((n) => n.file === file);
+    const declared = byFile.get(file)!;
     for (const n of declared) { own.set(n.id, []); if (n.kind === 'test') link(n.id, fileId, n.start, true); }
 
     const target = (specifier: ts.Expression | undefined): ts.SourceFile | undefined => {
