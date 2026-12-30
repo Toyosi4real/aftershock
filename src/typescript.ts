@@ -14,11 +14,7 @@ const OPTIONS: ts.CompilerOptions = {
 
 /** Read functions, classes, tests and what each one uses, with names resolved by the TypeScript checker. */
 export function readTypeScript(root: string, files: string[]): Facts {
-  const config = ts.readConfigFile(path.join(root, 'tsconfig.json'), ts.sys.readFile).config as { compilerOptions?: { paths?: ts.MapLike<string[]>; baseUrl?: string } } | undefined;
-  const paths = config?.compilerOptions?.paths;
-  const base = path.resolve(root, config?.compilerOptions?.baseUrl ?? '.');
-  const absolute = paths && Object.fromEntries(Object.entries(paths).map(([k, v]) => [k, v.map((p) => path.resolve(base, p))]));
-  const program = ts.createProgram(files.map((f) => path.join(root, f)), absolute ? { ...OPTIONS, paths: absolute } : OPTIONS);
+  const program = ts.createProgram(files.map((f) => path.join(root, f)), { ...OPTIONS, ...aliases(root) });
   const checker = program.getTypeChecker();
 
   const nodes: Node[] = [];
@@ -197,6 +193,23 @@ export function readTypeScript(root: string, files: string[]): Facts {
     for (const [id, words] of own) byId.get(id)!.hash = createHash('sha1').update(words.join('\u0001')).digest('hex').slice(0, 16);
   }
   return { nodes, edges: [...edges.values()], warnings: [], mentions };
+}
+
+/**
+ * The import aliases a project sets in tsconfig.json, or jsconfig.json where there is no TypeScript.
+ * They are often kept in a shared file that this one extends, so the whole chain is read.
+ */
+function aliases(root: string): ts.CompilerOptions {
+  const file = ['tsconfig.json', 'jsconfig.json'].map((name) => path.join(root, name)).find((f) => ts.sys.fileExists(f));
+  const config = file && ts.readConfigFile(file, ts.sys.readFile).config as unknown;
+  if (!file || !config) return {};
+  // Only the options are wanted, so the folder is not searched for files.
+  const { paths, baseUrl, pathsBasePath } = ts.parseJsonConfigFileContent(config, { ...ts.sys, readDirectory: () => [] }, root, undefined, file).options;
+  const base = baseUrl ?? (typeof pathsBasePath === 'string' ? pathsBasePath : root);
+  return {
+    ...(paths && { paths: Object.fromEntries(Object.entries(paths).map(([k, v]) => [k, v.map((p) => path.resolve(base, p))])) }),
+    ...(baseUrl && { baseUrl })
+  };
 }
 
 /** Whether evaluating this runs other code, leaving out functions that are only defined here. */

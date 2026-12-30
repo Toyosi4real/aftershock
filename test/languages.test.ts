@@ -34,6 +34,23 @@ test('TypeScript: overload signatures belong to the function they describe', asy
   assert.deepEqual((await project.compare()).changes.map((c) => `${c.kind} ${c.node.name}`), ['edited size']);
 });
 
+test('TypeScript: follows import aliases from a shared tsconfig, a base folder, or a jsconfig', async (t) => {
+  const LIB = { 'lib/src/deep.ts': 'export function deep() { return 1; }\n' };
+  const shared = await repo(t, {
+    ...LIB,
+    'tsconfig.base.json': '{ "compilerOptions": { "baseUrl": ".", "paths": { "@lib/*": ["lib/src/*"] } } }',
+    'tsconfig.json': '{\n  // Shared settings.\n  "extends": "./tsconfig.base.json"\n}',
+    'app/main.ts': "import { deep } from '@lib/deep';\nimport { deep as again } from 'lib/src/deep';\nexport const viaAlias = () => deep();\nexport const viaBase = () => again();\n"
+  });
+  assert.deepEqual(reached(await shared.project.whatIf(['lib/src/deep.ts#deep'])), { deep: '0', viaAlias: '1', viaBase: '1' });
+  const plain = await repo(t, {
+    'lib/src/deep.js': 'export function deep() { return 1; }\n',
+    'jsconfig.json': '{ "compilerOptions": { "paths": { "#lib/*": ["./lib/src/*"] } } }',
+    'app/main.js': "import { deep } from '#lib/deep';\nexport const viaAlias = () => deep();\n"
+  });
+  assert.deepEqual(reached(await plain.project.whatIf(['lib/src/deep.js#deep'])), { deep: '0', viaAlias: '1' });
+});
+
 test('Python: follows imports, inheritance, attributes, return types and pytest fixtures', async (t) => {
   const { project } = await repo(t, {
     'lib/pyproject.toml': '',
