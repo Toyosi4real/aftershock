@@ -173,8 +173,9 @@ export class Project {
     // Changed code that could not be read, for a mistake in it or a missing language, must not drop out of the report unseen.
     const read = new Set(now.nodes.map((n) => n.file));
     const there = await Promise.all(files.map((f) => fs.lstat(path.join(this.root, f)).then((s) => s.isFile(), () => false)));
-    const untraced = files.filter((f, i) => (isCode(f) ? there[i] && !read.has(f) : !HARMLESS.test(f)));
-    return this.#report(title, graph, changes, untraced, now.warnings);
+    const unread = files.filter((f, i) => isCode(f) && there[i] && !read.has(f));
+    const untraced = files.filter((f) => unread.includes(f) || (!isCode(f) && !HARMLESS.test(f)));
+    return this.#report(title, graph, changes, untraced, unread, now.warnings);
   }
 
   /** What could break if these were changed. */
@@ -190,7 +191,7 @@ export class Project {
     // A whole file can hold a hundred names, which is no longer a title.
     const named = changes.filter((c) => c.node.kind !== 'file' || changes.length === 1).map((c) => (c.node.kind === 'file' ? c.node.file : c.node.name));
     const title = named.length > 4 ? `${named.slice(0, 3).join(', ')} and ${named.length - 3} more` : named.join(', ');
-    return this.#report(`If ${title} changed`, graph, changes, [], facts.warnings);
+    return this.#report(`If ${title} changed`, graph, changes, [], [], facts.warnings);
   }
 
   /** Where the code is most dangerous to change, before anything has changed. */
@@ -205,14 +206,14 @@ export class Project {
     return this.#lines!.lines;
   }
 
-  #report(title: string, graph: Graph, changes: Change[], untraced: string[], warnings: string[]): Report {
+  #report(title: string, graph: Graph, changes: Change[], untraced: string[], unread: string[], warnings: string[]): Report {
     const hits = graph.impact(changes.map((c) => c.id));
     const gone = new Set(changes.filter((c) => c.kind === 'removed').map((c) => c.id));
     const tests = hits.filter((h) => graph.nodes.get(h.id)!.kind === 'test' && !gone.has(h.id)).map((h) => h.id);
     const watched = graph.watched();
     const quiet = new Set(['test', 'type', 'file']);
     return {
-      title, changes, hits, tests, untraced, warnings,
+      title, changes, hits, tests, untraced, unread, warnings,
       nodes: Object.fromEntries(hits.map((h) => [h.id, graph.nodes.get(h.id)!])),
       totalTests: [...graph.nodes.values()].filter((n) => n.kind === 'test' && !gone.has(n.id)).length,
       unwatched: changes.filter((c) => c.kind !== 'removed' && !quiet.has(c.node.kind) && !watched.has(c.id)).map((c) => c.id),

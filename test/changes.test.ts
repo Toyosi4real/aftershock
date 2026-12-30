@@ -169,6 +169,18 @@ test('the command line answers, and --strict fails when changed code has no test
   const strict = run('--strict');
   assert.equal(strict.status, 1);
   assert.match(strict.stdout, /No test reaches\n {2}lonely/);
+  assert.equal(strict.stderr, '');
+  // Without Python, nobody knows whether a test reaches the change, so it must not pass as tested.
+  await write({ 'a.ts': SMALL['a.ts'], 'tool.py': 'def tool():\n    pass\n' });
+  const bin = path.join(root, '.git', 'bin');
+  await fs.mkdir(bin);
+  await fs.symlink(spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim(), path.join(bin, 'git'));
+  const blind = (...args: string[]) => spawnSync(process.execPath, [CLI, '--repo', root, ...args], { encoding: 'utf8', env: { ...process.env, PATH: bin } });
+  assert.equal(blind('check').status, 0);
+  const unread = blind('--strict');
+  assert.equal(unread.status, 1, unread.stdout);
+  assert.match(unread.stdout, /1 Python file was not read: Python is not installed/);
+  assert.match(unread.stderr, /--strict failed: 1 changed code file could not be read, such as tool\.py/);
 });
 
 test('--json prints the whole report for scripts, from any folder of the project', async (t) => {

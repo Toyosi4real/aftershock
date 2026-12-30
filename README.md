@@ -88,7 +88,7 @@ In a terminal:
 
 ```bash
 node src/cli.ts check --repo ~/code/my-project              # uncommitted changes
-node src/cli.ts check --base main --strict                  # a branch; exits with 1 if changed code has no test
+node src/cli.ts check --base main --strict                  # a branch; exits with 1 if changed code has no test or could not be read
 node src/cli.ts check --base main...                        # only what this branch changed since it left main
 node src/cli.ts what-if Store.update                        # an imagined change
 node src/cli.ts what-if Store.update Store.remove           # several at once

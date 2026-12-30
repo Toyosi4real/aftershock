@@ -38,6 +38,8 @@ export interface Report {
   commands: string[];
   /** Changed files that cannot be traced, such as settings and styles. */
   untraced: string[];
+  /** The ones among them that are code but could not be read, for a mistake in them or a missing language. Nobody can say whether a test reaches them. */
+  unread: string[];
   warnings: string[];
 }
 

@@ -7,7 +7,7 @@ import { findRoot } from './git.ts';
 import { pickAll, serveMcp } from './mcp.ts';
 import { Project } from './project.ts';
 import { createServer } from './server.ts';
-import { describe } from './text.ts';
+import { describe, many } from './text.ts';
 
 const HELP = `aftershock [command]
 
@@ -21,7 +21,7 @@ Options
   --repo <folder>    The project to read (default: this folder)
   --base <ref>       Compare with a commit or branch (default: HEAD). "main..." means where this branch left main
   --json             Print the full report as JSON
-  --strict           Exit with 1 if changed code has no test
+  --strict           Exit with 1 if changed code has no test, or could not be read
   --limit <number>   How many entries to list (default: 15 fault lines, or 25 in each list of a report)
   --port <number>    Port for "open" (default: 4242)`;
 
@@ -74,7 +74,10 @@ async function main(): Promise<void> {
   }
   const report = command === 'check' ? await project.compare(values.base) : await project.whatIf([...new Set((await Promise.all(names.map((n) => pickAll(project, n, here)))).flat())]);
   console.log(values.json ? JSON.stringify(report, null, 2) : describe(report, limit, '. Raise --limit to see them'));
-  if (values.strict && report.unwatched.length > 0) process.exitCode = 1;
+  if (!values.strict) return;
+  // Code that could not be read may have no test either, so a check that promises one must not let it through.
+  if (report.unread.length > 0) console.error(`--strict failed: ${many(report.unread.length, 'changed code file')} could not be read, such as ${report.unread[0]}, so nobody can say whether a test reaches it`);
+  if (report.unwatched.length > 0 || report.unread.length > 0) process.exitCode = 1;
 }
 
 main().catch((error: Error) => { console.error(error.message); process.exitCode = 2; });
