@@ -7,9 +7,10 @@ import { test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { describeLines, exposure, narrow } from '../src/faultlines.ts';
+import { Graph } from '../src/graph.ts';
 import { Project } from '../src/project.ts';
 import { createServer } from '../src/server.ts';
-import type { FaultLines } from '../src/types.ts';
+import type { FaultLines, Node } from '../src/types.ts';
 import { CORE, aged, commit, git, repo, type Files } from './helpers.ts';
 
 const CLI = path.resolve(import.meta.dirname, '../src/cli.ts');
@@ -88,6 +89,25 @@ test('new code is not said to have changed when it was only written, and a shall
 
 test('a test that only may reach the code counts as one step further away', () => {
   assert.deepEqual([exposure(null, true), exposure(1, true), exposure(2, true), exposure(3, true), exposure(4, true), exposure(9, true), exposure(1, false), exposure(3, false)], [1, 0.25, 0.4, 0.55, 0.7, 0.7, 0.4, 0.7]);
+});
+
+test('the quick count behind the ranking agrees with the full walk, on graphs of every shape', () => {
+  let seed = 7;
+  const random = (below: number): number => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % below; };
+  for (let round = 0; round < 200; round++) {
+    const size = 2 + random(14);
+    const nodes = Array.from({ length: size }, (_, i): Node => ({ id: `n${i}`, file: 'f.ts', name: `n${i}`, kind: random(4) === 0 ? 'test' : 'function', start: 1, end: 1, hash: '' }));
+    const edges = Array.from({ length: random(size * 3) }, () => ({ from: `n${random(size)}`, to: `n${random(size)}`, line: 1, sure: random(3) > 0 })).filter((e) => e.from !== e.to);
+    const graph = new Graph({ nodes, edges });
+    for (const node of nodes) {
+      const tests = graph.impact([node.id]).slice(1).filter((h) => graph.nodes.get(h.id)!.kind === 'test');
+      const places = graph.impact([node.id]).length - 1 - tests.length;
+      // The nearest test, where one that only may be reached stands a step further off and the shorter route wins a tie.
+      const [best] = tests.map((t) => ({ nearest: t.distance, sure: t.sure })).sort((a, b) => a.nearest + (a.sure ? 0 : 1) - (b.nearest + (b.sure ? 0 : 1)) || a.nearest - b.nearest);
+      assert.deepEqual(graph.reach(node.id), { places, tests: tests.length, nearest: best?.nearest ?? null, sure: best?.sure ?? true }, `round ${round}, ${node.id}`);
+    }
+  }
+  assert.deepEqual(new Graph({ nodes: [], edges: [] }).reach('gone'), { places: 0, tests: 0, nearest: null, sure: true });
 });
 
 test('the command line lists fault lines as text and as JSON, for a file or the whole project', async (t) => {

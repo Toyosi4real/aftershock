@@ -36,18 +36,7 @@ function sentence(node: Node, places: number, nearest: number | null, sure: bool
 /** Rank every function, method, class and constant by how dangerous it is to change, with the reasons kept apart. */
 export function faultLines(name: string, graph: Graph, past: Past, warnings: string[], now = Date.now()): FaultLines {
   const none: Churn = { changes: 0, recent: 0, weighted: 0, last: null, born: null };
-  const found = [...graph.nodes.values()].filter((n) => !QUIET.has(n.kind)).map((node) => {
-    const hits = graph.impact([node.id]).slice(1);
-    const tests = hits.filter((h) => graph.nodes.get(h.id)!.kind === 'test');
-    let nearest: number | null = null;
-    let sure = true;
-    for (const t of tests) {
-      // A test that only may reach it is worth less than one that does, so it stands one step further off.
-      const steps = t.distance + (t.sure ? 0 : 1);
-      if (nearest === null || steps < nearest + (sure ? 0 : 1)) { nearest = t.distance; sure = t.sure; }
-    }
-    return { node, places: hits.length - tests.length, tests: tests.length, nearest, sure, churn: past.churn.get(node.id) ?? none };
-  });
+  const found = [...graph.nodes.values()].filter((n) => !QUIET.has(n.kind)).map((node) => ({ node, ...graph.reach(node.id), churn: past.churn.get(node.id) ?? none }));
   const most = Math.max(0, ...found.map((f) => f.places));
   const history = past.history.available;
   const lines = found.map((f): FaultLine => {

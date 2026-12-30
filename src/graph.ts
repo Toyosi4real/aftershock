@@ -5,6 +5,7 @@ export class Graph {
   readonly nodes: Map<string, Node>;
   #usedBy = new Map<string, Edge[]>();
   #uses = new Map<string, Edge[]>();
+  #index: Numbered | undefined;
 
   constructor(facts: Pick<Facts, 'nodes' | 'edges'>) {
     this.nodes = new Map(facts.nodes.map((n) => [n.id, n]));
@@ -36,6 +37,55 @@ export class Graph {
     return found;
   }
 
+  /**
+   * How much rests on one piece of code and how near a test is, which is all a ranking needs to know about it.
+   * The same answer `impact` gives, counted without building the list, because a ranking asks this of every node.
+   */
+  reach(id: string): { places: number; tests: number; nearest: number | null; sure: boolean } {
+    const index = this.#index ??= this.#number();
+    const start = index.of.get(id);
+    const found = { places: 0, tests: 0, nearest: null as number | null, sure: true };
+    if (start === undefined) return found;
+    const { users, test, seen, steps, queue } = index;
+    // First by sure routes only, which are preferred, then by any route for what is left.
+    for (const any of [false, true]) {
+      const mark = ++index.round;
+      seen[start] = mark;
+      steps[start] = 0;
+      queue[0] = start;
+      for (let head = 0, tail = 1; head < tail; head++) {
+        const at = queue[head]!;
+        const edges = users[at]!;
+        for (let i = 0; i < edges.length; i += 2) {
+          const from = edges[i]!;
+          if (seen[from] === mark || (!any && edges[i + 1] === 0)) continue;
+          seen[from] = mark;
+          steps[from] = steps[at]! + 1;
+          queue[tail++] = from;
+          if (index.sure[from] === index.pass && any) continue;
+          if (!any) index.sure[from] = index.pass;
+          if (test[from] === 0) { found.places++; continue; }
+          found.tests++;
+          // A test that only may reach it is worth less than one that does, so it stands one step further off.
+          const worth = steps[from]! + (any ? 1 : 0);
+          const best = found.nearest === null ? Infinity : found.nearest + (found.sure ? 0 : 1);
+          if (worth < best || (worth === best && steps[from]! < found.nearest!)) { found.nearest = steps[from]!; found.sure = !any; }
+        }
+      }
+    }
+    index.pass++;
+    return found;
+  }
+
+  /** Give every node a number, so that a walk can keep its notes in plain arrays. */
+  #number(): Numbered {
+    const ids = [...this.nodes.keys()];
+    const of = new Map(ids.map((id, i) => [id, i]));
+    const users = ids.map((id) => (this.#usedBy.get(id) ?? []).flatMap((e) => [of.get(e.from)!, e.sure ? 1 : 0]));
+    const blank = (): Int32Array => new Int32Array(ids.length);
+    return { of, users, test: Uint8Array.from(ids, (id) => (this.nodes.get(id)!.kind === 'test' ? 1 : 0)), seen: blank(), steps: blank(), queue: blank(), sure: blank(), round: 0, pass: 1 };
+  }
+
   /** Everything at least one test leads to. */
   watched(): Set<string> {
     const seen = new Set([...this.nodes.values()].filter((n) => n.kind === 'test').map((n) => n.id));
@@ -60,6 +110,9 @@ export class Graph {
       .sort((a, b) => a.s - b.s || a.n.name.length - b.n.name.length || a.n.id.localeCompare(b.n.id)).slice(0, limit).map((x) => x.n);
   }
 }
+
+/** `users[n]` holds pairs: a node that uses n, then 1 when it surely does. The rest are notes for the walk in `reach`. */
+interface Numbered { of: Map<string, number>; users: number[][]; test: Uint8Array; seen: Int32Array; steps: Int32Array; queue: Int32Array; sure: Int32Array; round: number; pass: number }
 
 function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   const list = map.get(key);
