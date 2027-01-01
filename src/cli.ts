@@ -4,9 +4,8 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { describeLines, narrow } from './faultlines.ts';
 import { findRoot } from './git.ts';
-import { pickAll, serveMcp } from './mcp.ts';
+import { pickAll } from './pick.ts';
 import { Project } from './project.ts';
-import { createServer } from './server.ts';
 import { describe, many } from './text.ts';
 
 const HELP = `aftershock [command]
@@ -68,9 +67,10 @@ async function main(): Promise<void> {
   const limit = Number(values.limit ?? (command === 'fault-lines' ? 15 : 25));
   if (values.limit !== undefined && !(Number.isInteger(limit) && limit >= 1)) throw new Error(`--limit must be a whole number from 1 up, not "${values.limit}"`);
   const project = new Project(await findRoot(values.repo));
-  if (command === 'mcp') return serveMcp(project);
+  // Loaded only when they are asked for, because they take longer to load than most answers take to work out.
+  if (command === 'mcp') return (await import('./mcp.ts')).serveMcp(project);
   if (command === 'open') {
-    const server = createServer(project);
+    const server = (await import('./server.ts')).createServer(project);
     server.on('error', (e: NodeJS.ErrnoException) => { console.error(e.code === 'EADDRINUSE' ? `Port ${port} is in use. Choose another with --port` : e.message); process.exit(2); });
     server.listen(port, '127.0.0.1', () => console.log(`Aftershock is reading ${project.root}\nOpen http://localhost:${port}`));
     return;

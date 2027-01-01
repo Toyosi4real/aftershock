@@ -11,7 +11,6 @@ import { Graph, changesBetween } from './graph.ts';
 import { readHistory } from './history.ts';
 import { many } from './text.ts';
 import type { Change, Edge, FaultLines, Facts, Mention, Node, Report } from './types.ts';
-import { readTypeScript } from './typescript.ts';
 
 const EXTRACTORS = path.resolve(import.meta.dirname, '../extractors');
 const SCRIPT = /\.[cm]?[jt]sx?$/;
@@ -102,7 +101,7 @@ export async function readFacts(root: string, all: string[]): Promise<Facts> {
   const parts = (await Promise.all([
     optional('Python', py, async () => ask(await (python ??= findPython()), ['-I', path.join(EXTRACTORS, 'python/extract.py')], { root, files: py })),
     optional('Go', go, async () => ask(await buildGoReader(), [], { root, files: go })),
-    optional('TypeScript', scripts, async () => readTypeScript(root, scripts))
+    optional('TypeScript', scripts, async () => (await import('./typescript.ts')).readTypeScript(root, scripts))
   ])).flat();
   const facts: Facts = { nodes: parts.flatMap((p) => p.nodes), edges: parts.flatMap((p) => p.edges), warnings: [...warnings, ...parts.flatMap((p) => p.warnings)] };
   facts.edges.push(...calledFromOutside(facts), ...namedInText(facts.nodes, parts.flatMap((p) => p.mentions ?? []), new Map(parts.flatMap((p) => Object.entries(p.defaults ?? {}))), await pages(root, all, files)));

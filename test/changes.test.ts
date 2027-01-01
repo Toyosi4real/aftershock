@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { Graph } from '../src/graph.ts';
-import { pick } from '../src/mcp.ts';
+import { pick } from '../src/pick.ts';
 import { createServer } from '../src/server.ts';
 import type { Report } from '../src/types.ts';
 import { git, names, reached, repo } from './helpers.ts';
