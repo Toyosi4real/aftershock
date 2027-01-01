@@ -34,8 +34,8 @@ export function createMcp(project: Project): McpServer {
 
   server.registerTool('what_if', {
     title: 'What if this changed',
-    description: 'Before editing a function, method, class, type or constant, lists what depends on it, directly and indirectly, and which tests cover it. Give a file to ask about everything in it, or several names to ask about one edit that touches them all.',
-    inputSchema: { name: z.union([z.string().min(1), z.array(z.string().min(1)).min(1).max(50)]).describe('A name such as "Store.update", a full id such as "src/store.ts#Store.update", a file such as "src/store.ts", or a list of them'), limit },
+    description: 'Before editing a function, method, class, type or constant, lists what depends on it, directly and indirectly, and which tests cover it. Give a file or folder to ask about everything in it, or several names to ask about one edit that touches them all.',
+    inputSchema: { name: z.union([z.string().min(1), z.array(z.string().min(1)).min(1).max(50)]).describe('A name such as "Store.update", a full id such as "src/store.ts#Store.update", a file or folder such as "src/store.ts", or a list of them'), limit },
     annotations: readOnly
   }, ({ name, limit }) => answer(async () => tell(await project.whatIf([...new Set((await Promise.all([name].flat().map((n) => pickAll(project, n)))).flat())]), limit)));
 

@@ -2,7 +2,7 @@ import path from 'node:path';
 import type { Project } from './project.ts';
 import { label, many } from './text.ts';
 
-/** Turn what someone typed into ids: everything in a file when it is the path of one, typed from the top of the project or from `folder` inside it. */
+/** Turn what someone typed into ids: everything in a file or folder when it is the path of one, typed from the top of the project or from `folder` inside it. */
 export async function pickAll(project: Project, name: string, folder = ''): Promise<string[]> {
   const graph = await project.graph();
   if (graph.nodes.has(name)) return [name];
@@ -10,6 +10,12 @@ export async function pickAll(project: Project, name: string, folder = ''): Prom
   for (const file of new Set([typed, path.join(folder, typed)].map((f) => path.normalize(f).split(path.sep).join('/')))) {
     const inside = [...graph.nodes.values()].filter((n) => n.file === file).map((n) => n.id);
     if (inside.length) return inside;
+  }
+  // A folder comes after names, since one called "store" often holds the code called `store`.
+  const folders = new Set([typed, path.join(folder, typed)].map((f) => path.normalize(f).split(path.sep).join('/').replace(/\/$/, '')));
+  if (name.includes('/') || ![...graph.nodes.values()].some((n) => n.name === name)) for (const at of folders) {
+    const below = [...graph.nodes.values()].filter((n) => n.file.startsWith(`${at}/`)).map((n) => n.id);
+    if (below.length) return below;
   }
   return [await pick(project, name)];
 }

@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { Graph } from '../src/graph.ts';
-import { pick } from '../src/pick.ts';
+import { pick, pickAll } from '../src/pick.ts';
 import { createServer } from '../src/server.ts';
 import type { Report } from '../src/types.ts';
 import { git, names, reached, repo } from './helpers.ts';
@@ -340,4 +340,12 @@ test('run from a Git hook of one repository, it still reads the repository it is
   const hook = { ...process.env, GIT_DIR: path.join(here.root, '.git'), GIT_INDEX_FILE: path.join(here.root, '.git/index') };
   const out = spawnSync(process.execPath, [CLI, '--repo', other.root, '--json'], { encoding: 'utf8', env: hook });
   assert.deepEqual((JSON.parse(out.stdout) as Report).changes.map((c) => c.id), ['b.ts#b'], out.stderr);
+});
+
+test('a folder stands for everything in it, but a name in the code comes first', async (t) => {
+  const { project } = await repo(t, { 'store/a.ts': 'export const a = 1;\n', 'store/deep/b.ts': 'export const b = 1;\n', 'main.ts': 'export const store = 1;\n', 'stores/c.ts': 'export const c = 1;\n' });
+  const names = async (name: string, folder = ''): Promise<string[]> => (await pickAll(project, name, folder)).filter((id) => !id.endsWith('(file)'));
+  for (const typed of ['store/', './store/', path.join(project.root, 'store')]) assert.deepEqual(await names(typed), ['store/a.ts#a', 'store/deep/b.ts#b'], typed);
+  assert.deepEqual(await names('deep', 'store'), ['store/deep/b.ts#b']);
+  assert.deepEqual(await names('store'), ['main.ts#store']);
 });

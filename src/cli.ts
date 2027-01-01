@@ -11,7 +11,7 @@ import { describe, many } from './text.ts';
 const HELP = `aftershock [command]
 
   check              What your uncommitted changes could break, and the tests to run (default)
-  what-if <name>...  What could break if these functions, classes, types, constants or whole files changed
+  what-if <name>...  What could break if these functions, classes, types, constants, or whole files or folders changed
   fault-lines [path] Where the code is most dangerous to change, ranked, before anyone changes it
   open               Show the map in your browser
   mcp                Answer coding agents over stdio
