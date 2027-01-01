@@ -140,3 +140,15 @@ test('a package that only tests with Bun or Playwright gets that runner, even fo
   const tests = (await project.facts()).nodes.filter((n) => n.kind === 'test');
   assert.deepEqual(commandsFor(root, tests).sort(), ['(cd bun && bun test ./a.test.ts)', '(cd e2e && npx playwright test a.spec.ts)']);
 });
+
+test('Python tests run in the virtual environment of their project, or the one it shares further up', async (t) => {
+  const TEST = 'def test_a():\n    pass\n';
+  const { root, project, write } = await repo(t, {
+    '.gitignore': '.venv\n', 'conftest.py': '',
+    'services/api/pyproject.toml': '[project]\n', 'services/api/test_api.py': TEST, 'services/own/pyproject.toml': '[project]\n', 'services/own/test_own.py': TEST
+  });
+  const tests = (await project.facts()).nodes.filter((n) => n.kind === 'test');
+  assert.deepEqual(commandsFor(root, tests), ['(cd services/api && python3 -m pytest test_api.py::test_a)', '(cd services/own && python3 -m pytest test_own.py::test_a)']);
+  await write({ '.venv/bin/python': '', 'services/own/.venv/bin/python': '' });
+  assert.deepEqual(commandsFor(root, tests), ['(cd services/api && ../../.venv/bin/python -m pytest test_api.py::test_a)', '(cd services/own && .venv/bin/python -m pytest test_own.py::test_a)']);
+});

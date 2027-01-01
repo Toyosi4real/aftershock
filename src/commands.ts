@@ -84,6 +84,15 @@ function importedRunner(root: string, dir: string, file: string): string | undef
 
 const read = (file: string): string => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
 
+/** The Python that has a project's packages: from a virtual environment beside it or further up, as where several projects share one. */
+function pythonFor(root: string, dir: string): string {
+  for (let at = dir; ; at = path.posix.dirname(at)) {
+    const own = ['.venv/bin/python', 'venv/bin/python'].find((f) => fs.existsSync(path.join(root, at, f)));
+    if (own) return quote(path.posix.join(path.posix.relative(dir, at), own));
+    if (at === '.') return 'python3';
+  }
+}
+
 /** Whether a Python project's files say anywhere that it uses pytest. */
 function usesPytest(root: string, dir: string): boolean {
   return [...new Set([dir, '.'])].some((at) => {
@@ -136,7 +145,7 @@ export function commandsFor(root: string, tests: Node[]): string[] {
     }
   }
   for (const [dir, list] of python) {
-    const own = ['.venv/bin/python', 'venv/bin/python'].find((f) => fs.existsSync(path.join(root, dir, f))) ?? 'python3';
+    const own = pythonFor(root, dir);
     const unittest = !usesPytest(root, dir) && writtenForUnittest(root, list);
     const django = unittest && fs.existsSync(path.join(root, dir, 'manage.py'));
     for (const t of list) {
