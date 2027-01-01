@@ -15,6 +15,7 @@ IMPLICIT = re.compile(r"__\w+__$|(setUp|tearDown)(Class)?$|(setup|teardown)_(cla
 # Django keeps the tests of an app in tests.py. Only what derives from a TestCase counts there, because pytest does not look in it by itself.
 CASE_FILE = re.compile(r"(^|/)tests\.py$")
 MAX_GUESSES = 3
+STANDARD = set(sys.builtin_module_names) | {re.sub(r"\..*$", "", name) for name in os.listdir(os.path.dirname(os.__file__))} - {"site-packages", "test"}
 
 
 class Module:
@@ -27,7 +28,7 @@ class Module:
 class Reader:
     def __init__(self, root, files):
         self.nodes, self.edges, self.warnings = {}, {}, []
-        self.modules, self.names = {}, {}
+        self.modules, self.names, self.loose = {}, {}, {}
         self.classes = {}  # id -> {"methods": {}, "bases": [], "module": Module, "attrs": {}, "members": [], "body": [], "id": id}
         self.methods = {}  # method name -> [ids]
         self.returns = {}  # function id -> (Module, annotation)
@@ -45,7 +46,9 @@ class Reader:
             if parts[-1] == "__init__":
                 parts.pop()
             for i in range(len(parts)):
-                self.names.setdefault(".".join(parts[i:]), []).append(file)
+                # Python looks for a module from the folders it was given, which are hardly ever packages themselves.
+                inside = "/".join(parts[:i] + ["__init__.py"]) in self.modules if i else False
+                (self.loose if inside else self.names).setdefault(".".join(parts[i:]), []).append(file)
         for module in self.modules.values():
             self.declare(module)
         for cls in self.classes.values():
@@ -87,7 +90,12 @@ class Reader:
 
     def find_module(self, name, near):
         """The file a dotted name means. Projects keep sources in different folders, so match by ending and prefer the closest."""
-        found = self.names.get(name, [])
+        found = self.names.get(name) or self.loose.get(name, [])
+        if name.split(".")[0] in STANDARD:
+            # `import json` means Python's own, even when some package here has a json.py, unless a script starts beside it.
+            ending = name.replace(".", "/")
+            places = {"", near.rpartition("/")[0]}
+            found = [f for f in self.names.get(name, []) if re.sub(r"(/__init__)?\.py$", "", f) in {(p + "/" if p else "") + ending for p in places}]
         return max(found, key=lambda f: (len(os.path.commonprefix([f, near])), -len(f))) if found else None
 
     def declare(self, module):

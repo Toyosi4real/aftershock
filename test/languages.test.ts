@@ -518,3 +518,13 @@ test('Python: knows what the fields of a dataclass hold', async (t) => {
   });
   assert.equal(reached(await project.whatIf(['shop.py#Store2.load']))['Shop.open'], '1');
 });
+
+test('Python: a module of a package is not mistaken for the one of the same name that Python brings', async (t) => {
+  const { project } = await repo(t, {
+    'shop/__init__.py': '', 'shop/tools/__init__.py': '', 'shop/tools/json.py': 'def dumps(x):\n    return x\n', 'shop/money.py': 'def add():\n    return 1\n',
+    'shop/a.py': 'import json\n\ndef own():\n    return json.dumps(1)\n', 'shop/b.py': 'from .tools import json\nfrom .money import add\n\ndef theirs():\n    return json.dumps(add())\n',
+    'lib/queue.py': 'def put():\n    return 1\n', 'lib/main.py': 'import queue\n\ndef beside():\n    return queue.put()\n'
+  });
+  assert.deepEqual(Object.keys(reached(await project.whatIf(['shop/tools/json.py#dumps']))), ['dumps', 'theirs']);
+  assert.deepEqual(Object.keys(reached(await project.whatIf(['lib/queue.py#put']))), ['put', 'beside']);
+});
