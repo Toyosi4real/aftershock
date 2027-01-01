@@ -98,6 +98,12 @@ export function readTypeScript(root: string, files: string[]): Facts {
         }
         return;
       }
+      const handedOut = node.parent === source ? exported(node) : undefined;
+      if (handedOut) {
+        const name = handedOut.left.getText(source).replace(/^(module\.)?exports\.(?!$)/, '');
+        add(handedOut, name === 'module.exports' ? handedOut.right.name?.text ?? name : name, ts.isClassExpression(handedOut.right) ? 'class' : 'function');
+        return;
+      }
       if (ts.isCallExpression(node) && isTestFile) {
         const kind = testCall(node.expression);
         const title = titleOf(node, source);
@@ -377,6 +383,17 @@ function lone(p: ts.ParameterDeclaration): boolean {
 /** Whether this is the list in `module.exports = { rate, tax }`. */
 function shares(node: ts.ObjectLiteralExpression): boolean {
   return ts.isBinaryExpression(node.parent) && node.parent.right === node && /^(module\.)?exports$/.test(node.parent.left.getText());
+}
+
+/** `exports.rate = function () {}` and its kin, which is how older JavaScript writes a function for other files. */
+function exported(node: ts.Node): ts.BinaryExpression & { right: ts.ArrowFunction | ts.FunctionExpression | ts.ClassExpression } | undefined {
+  const set = ts.isExpressionStatement(node) ? node.expression : undefined;
+  if (!set || !ts.isBinaryExpression(set) || set.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return undefined;
+  if (!ts.isArrowFunction(set.right) && !ts.isFunctionExpression(set.right) && !ts.isClassExpression(set.right)) return undefined;
+  let at: ts.Expression = set.left;
+  while (ts.isPropertyAccessExpression(at) && !(ts.isIdentifier(at.expression) && at.expression.text === 'module' && at.name.text === 'exports')) at = at.expression;
+  const shared = ts.isPropertyAccessExpression(at) || (ts.isIdentifier(at) && at.text === 'exports' && at !== set.left);
+  return shared ? set as ReturnType<typeof exported> : undefined;
 }
 
 /** The module named by `require('x')` or `require('x').part`, when this is one. */

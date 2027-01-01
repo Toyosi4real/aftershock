@@ -120,7 +120,7 @@ test('JavaScript: require is an import, so a required file that fails to load st
   };
   const { project, write } = await repo(t, FILES);
   const names = (await project.facts()).nodes.filter((n) => n.kind !== 'file').map((n) => n.name).sort();
-  assert.deepEqual(names, ['build', 'gross', 'gross works', 'rate', 'table'], 'a line that only requires is not a value of its own');
+  assert.deepEqual(names, ['build', 'gross', 'gross works', 'other', 'rate', 'table'], 'a line that only requires is not a value of its own');
   assert.deepEqual(reached(await project.whatIf(['lib/rates.js#rate'])), { rate: '0', gross: '1', 'gross works': '2' });
   // Nothing in other.js is used by name, so only loading it ties the files together.
   const other = await project.whatIf(['lib/other.js#(file)']);
@@ -405,5 +405,17 @@ test('a list of exports does not use what it lists, so only the tests of the cha
   for (const file of ['old.js', 'new.ts']) {
     const r = await project.whatIf([`${file}#h`]);
     assert.deepEqual(names(r, r.tests), ['h'], file);
+  }
+});
+
+test('JavaScript: functions written straight onto exports are code of their own', async (t) => {
+  const { project } = await repo(t, {
+    'tool.js': 'exports.f = function () { return g(); };\nmodule.exports.h = () => 2;\nfunction g() { return 1; }\n',
+    'whole.js': 'module.exports = function () { return 1; };\n',
+    'a.test.js': "const { test } = require('node:test');\nconst tool = require('./tool');\nconst { h } = require('./tool');\nconst whole = require('./whole');\ntest('f', () => { tool.f(); });\ntest('h', () => { h(); });\ntest('whole', () => { whole(); });\n"
+  });
+  for (const [id, wanted] of [['tool.js#g', 'f'], ['tool.js#h', 'h'], ['whole.js#module.exports', 'whole']]) {
+    const r = await project.whatIf([id!]);
+    assert.deepEqual(names(r, r.tests), [wanted]);
   }
 });
