@@ -68,7 +68,7 @@ test('a renamed file leaves behind the code that still uses its old name', async
   const { root, project } = await repo(t, SMALL);
   git(root, 'mv', 'b.ts', 'moved.ts');
   const r = await project.compare();
-  assert.deepEqual(r.changes.map((c) => `${c.kind} ${c.id}`).sort(), ['added moved.ts#b', 'added moved.ts#old', 'removed b.ts#b', 'removed b.ts#old']);
+  assert.deepEqual(r.changes.map((c) => `${c.kind} ${c.id}`).sort(), ['added moved.ts#b', 'added moved.ts#old', 'removed b.ts#(file)', 'removed b.ts#b', 'removed b.ts#old']);
   assert.equal(reached(r).a, '1');
   assert.deepEqual(r.commands, ['node --test a.test.ts']);
 });
@@ -282,4 +282,18 @@ test('an import that is only there to load a file is code, so adding one is a ch
   const r = await project.compare();
   assert.deepEqual(r.changes.map((c) => `${c.kind} ${c.id}`), ['edited src/a.ts#(file)']);
   assert.deepEqual(names(r, r.tests), ['a']);
+});
+
+test('deleting a file breaks every test in the files that still load it', async (t) => {
+  const { project, write, root } = await repo(t, {
+    'setup.ts': 'globalThis.name = "x";\n', 'tool.ts': 'export const f = () => 1;\n', 'other.ts': 'export const g = () => 1;\n',
+    'a.test.ts': "import { test } from 'node:test';\nimport { f } from './tool.ts';\ntest('uses it', () => { f(); });\ntest('beside it', () => {});\n",
+    'b.test.ts': "import { test } from 'node:test';\nimport './setup.ts';\ntest('after setup', () => {});\n",
+    'c.test.ts': "import { test } from 'node:test';\nimport { g } from './other.ts';\ntest('stops using it', () => { g(); });\ntest('not affected', () => {});\n"
+  });
+  for (const f of ['setup.ts', 'tool.ts', 'other.ts']) await fs.rm(path.join(root, f));
+  await write({ 'c.test.ts': "import { test } from 'node:test';\ntest('stops using it', () => {});\ntest('not affected', () => {});\n" });
+  const r = await project.compare();
+  assert.deepEqual(r.changes.filter((c) => c.node.kind === 'file').map((c) => `${c.kind} ${c.node.file}`).sort(), ['removed setup.ts', 'removed tool.ts']);
+  assert.deepEqual(names(r, r.tests), ['after setup', 'beside it', 'stops using it', 'uses it']);
 });

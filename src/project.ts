@@ -191,11 +191,17 @@ export class Project {
     const touched = new Set(files);
     // A file that could be read on one side only would look added or removed as a whole, so trust Git about which files changed.
     const changes = changesBetween(before, now).filter((c) => touched.has(c.node.file));
+    const there = await Promise.all(files.map((f) => fs.lstat(path.join(this.root, f)).then((s) => s.isFile(), () => false)));
+    // Code that loads a file fails as a whole when that file is gone, whatever it used from it. Code that changed as well
+    // may have stopped loading it, so only what stayed the same counts. Go loads folders, not files.
+    const loaded = new Map(before.nodes.filter((n) => n.kind === 'file').map((n) => [n.id, n]));
+    const gone = new Set(files.filter((f, i) => !there[i] && !f.endsWith('.go')));
+    const broken = before.edges.filter((e) => gone.has(loaded.get(e.to)?.file ?? '') && !touched.has(e.from.slice(0, e.from.indexOf('#'))));
+    for (const id of new Set(broken.map((e) => e.to))) changes.push({ id, kind: 'removed', node: loaded.get(id)! });
     const removed = new Map(changes.filter((c) => c.kind === 'removed').map((c) => [c.id, c.node]));
-    const graph = new Graph({ nodes: [...now.nodes, ...removed.values()], edges: [...now.edges, ...before.edges.filter((e) => removed.has(e.to))] });
+    const graph = new Graph({ nodes: [...now.nodes, ...removed.values()], edges: [...now.edges, ...before.edges.filter((e) => removed.has(e.to) && !loaded.has(e.to)), ...broken] });
     // Changed code that could not be read, for a mistake in it or a missing language, must not drop out of the report unseen.
     const read = new Set(now.nodes.map((n) => n.file));
-    const there = await Promise.all(files.map((f) => fs.lstat(path.join(this.root, f)).then((s) => s.isFile(), () => false)));
     const unread = files.filter((f, i) => isCode(f) && there[i] && !read.has(f));
     const untraced = files.filter((f) => unread.includes(f) || (!isCode(f) && !HARMLESS.test(f)));
     // With code nobody could read, saying that nothing has changed would be a guess.
