@@ -499,3 +499,13 @@ test('Go: an example is a test when it says what it prints, and saying something
   const r = await project.compare();
   assert.deepEqual(r.changes.map((c) => c.node.name), ['ExampleF']);
 });
+
+test('Python: finds tests in a class that derives from the project\'s own test case', async (t) => {
+  const { project } = await repo(t, {
+    'base.py': 'import unittest\n\nclass Base(unittest.TestCase):\n    def setUp(self):\n        pass\n\nclass Further(Base):\n    pass\n',
+    'tool.py': 'def f():\n    return 1\n',
+    'test_tool.py': 'from base import Further\nfrom tool import f\n\nclass ToolSpec(Further):\n    def test_f(self):\n        f()\n\nclass Helper:\n    def test_nothing(self):\n        pass\n'
+  });
+  const r = await project.whatIf(['tool.py#f']);
+  assert.deepEqual([names(r, r.tests), r.totalTests], [['ToolSpec.test_f'], 1]);
+});

@@ -48,6 +48,8 @@ class Reader:
                 self.names.setdefault(".".join(parts[i:]), []).append(file)
         for module in self.modules.values():
             self.declare(module)
+        for cls in self.classes.values():
+            self.derived_case(cls)
         # Before the tests of a folder, pytest loads every conftest.py from there up, whether or not a test names anything in it.
         for file, module in self.modules.items():
             if any(self.nodes[i]["kind"] == "test" for i in module.own):
@@ -193,6 +195,26 @@ class Reader:
                 # Whoever uses the outer class may be relying on the one inside it.
                 self.link(ident, inside, inner.lineno)
         return ident
+
+    def derived_case(self, cls):
+        """Projects often put their own class between `TestCase` and the tests. What derives from it holds tests too."""
+        file = cls["module"].file
+        if not (TEST_FILE.search(file) or CASE_FILE.search(file)) or not self.is_case(cls):
+            return
+        for name, ident in cls["methods"].items():
+            if name.startswith("test") and self.nodes[ident]["kind"] == "method":
+                self.nodes[ident]["kind"] = "test"
+                self.link(ident, cls["module"].whole, self.nodes[ident]["start"])
+                self.link(ident, cls["id"], self.nodes[ident]["start"])
+
+    def is_case(self, cls, seen=()):
+        if cls["id"] in seen:
+            return False
+        for base in cls["bases"]:
+            what = Uses(self, cls["module"], None, None).resolve(base)
+            if "TestCase" in ast.dump(base) or what and what[0] == "class" and self.is_case(self.classes[what[1]], seen + (cls["id"],)):
+                return True
+        return False
 
     def find_attrs(self, cls):
         """`self.x = Thing()` anywhere in a class tells us what `self.x` is."""
