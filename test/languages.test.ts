@@ -332,3 +332,15 @@ test('a web page named by its path or folder stands for the code it loads', asyn
   assert.equal(reached(show).builds, '2?');
   assert.deepEqual((await project.whatIf(['web/src/old.ts#(file)'])).tests, [], 'a script inside a comment is not loaded');
 });
+
+test('TypeScript: a file that exports nothing is still followed to the files that load it', async (t) => {
+  const { project } = await repo(t, {
+    'setup.ts': 'globalThis.name = "x";\n', 'late.js': 'globalThis.late = 1;\n',
+    'a.test.ts': "import { test } from 'node:test';\nimport './setup.ts';\ntest('after setup', () => {});\n",
+    'b.test.js': "const { test } = require('node:test');\nrequire('./late');\ntest('after late', () => {});\n"
+  });
+  for (const [file, name] of [['setup.ts', 'after setup'], ['late.js', 'after late']]) {
+    const r = await project.whatIf([`${file}#(file)`]);
+    assert.deepEqual(names(r, r.tests), [name]);
+  }
+});

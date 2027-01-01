@@ -19,7 +19,13 @@ const OPTIONS: ts.CompilerOptions = {
 /** Read functions, classes, tests and what each one uses, with names resolved by the TypeScript checker. */
 export function readTypeScript(root: string, files: string[]): Facts {
   const host = ts.createCompilerHost(OPTIONS);
-  host.resolveModuleNameLiterals = resolver(root, files, host);
+  const resolve = resolver(root, files, host);
+  const means = new Map<string, string | undefined>();
+  host.resolveModuleNameLiterals = (names, from, ...rest) => {
+    const found = resolve(names, from, ...rest);
+    names.forEach((n, i) => means.set(`${from}\0${n.text}`, found[i]!.resolvedModule?.resolvedFileName));
+    return found;
+  };
   const program = ts.createProgram(files.map((f) => path.join(root, f)), OPTIONS, host);
   const checker = program.getTypeChecker();
 
@@ -122,8 +128,10 @@ export function readTypeScript(root: string, files: string[]): Facts {
     for (const n of declared) { own.set(n.id, []); if (n.kind === 'test') link(n.id, fileId, n.start, true); }
 
     const target = (specifier: ts.Expression | undefined): ts.SourceFile | undefined => {
-      const symbol = specifier && checker.getSymbolAtLocation(specifier);
-      return symbol?.declarations?.find(ts.isSourceFile);
+      if (!specifier || !ts.isStringLiteralLike(specifier)) return undefined;
+      // A file that exports nothing, such as a polyfill, has no symbol to ask the checker for, yet importing it runs it.
+      const meant = means.get(`${source.fileName}\0${specifier.text}`);
+      return meant === undefined ? undefined : program.getSourceFile(meant);
     };
     const module = checker.getSymbolAtLocation(source);
     const main = module && checker.tryGetMemberInModuleExports(ts.InternalSymbolName.Default, module);
@@ -176,6 +184,8 @@ export function readTypeScript(root: string, files: string[]): Facts {
         const text = node.text;
         const line = lineOf(node.getStart(source));
         own.get(owner)!.push(imports.get(text) ?? '', text);
+        // In JavaScript, `globalThis.x = 1` counts as a declaration of `globalThis`, but naming it elsewhere does not use that file.
+        if (text === 'globalThis') return;
         if (ts.isShorthandPropertyAssignment(node.parent)) use(checker.getShorthandAssignmentValueSymbol(node.parent), owner, line);
         use(checker.getSymbolAtLocation(node), owner, line);
         return;
