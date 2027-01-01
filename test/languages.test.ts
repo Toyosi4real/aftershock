@@ -384,3 +384,13 @@ test('TypeScript: a call through a type alias may land in any class that impleme
   assert.equal(reached(r).Saver, '2?');
   assert.deepEqual(names(r, r.tests), ['run']);
 });
+
+test('JavaScript: a name taken from require is used by the code that says it, not by everything in the file', async (t) => {
+  const { project } = await repo(t, {
+    'tool.js': 'function f() { return 1; }\nfunction h() { return 2; }\nmodule.exports = { f, h };\n',
+    'a.test.js': "const { test } = require('node:test');\nconst { f } = require('./tool');\nconst h = require('./tool').h;\ntest('f', () => { f(); });\ntest('h', () => { h(); });\n"
+  });
+  const r = await project.whatIf(['tool.js#h']);
+  assert.ok(!r.hits.some((h) => h.id === 'a.test.js#(file)' && h.sure && h.distance === 1), 'the line that requires it is not a use');
+  assert.equal(reached(r).h, '1');
+});

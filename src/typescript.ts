@@ -157,6 +157,7 @@ export function readTypeScript(root: string, files: string[]): Facts {
       if (id && d.initializer && callsNow(d.initializer)) link(fileId, id, lineOf(d.getStart(source)), false);
     }
 
+    let taken: ts.Node | undefined;
     const walk = (node: ts.Node, outer: string): void => {
       if (node.kind >= ts.SyntaxKind.FirstJSDocNode && node.kind <= ts.SyntaxKind.LastJSDocNode) return;
       if (ts.isImportDeclaration(node) || (ts.isExportDeclaration(node) && node.moduleSpecifier)) {
@@ -176,6 +177,7 @@ export function readTypeScript(root: string, files: string[]): Facts {
         return;
       }
       const owner = owners.get(node) ?? outer;
+      if (ts.isVariableDeclaration(node) && node.parent.parent.parent === source && required(node.initializer)) taken = node;
       if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || required(node) === node.arguments[0])) {
         const imported = target(node.arguments[0]);
         const to = imported && owners.get(imported);
@@ -189,6 +191,8 @@ export function readTypeScript(root: string, files: string[]): Facts {
         own.get(owner)!.push(imports.get(text) ?? '', text);
         // In JavaScript, `globalThis.x = 1` counts as a declaration of `globalThis`, but naming it elsewhere does not use that file.
         if (text === 'globalThis') return;
+        // `const { rate } = require('./rates')` only brings a name in, as an import does. The code that goes on to say `rate` is what uses it.
+        if (taken && node.pos >= taken.pos && node.end <= taken.end) return;
         if (ts.isShorthandPropertyAssignment(node.parent)) use(checker.getShorthandAssignmentValueSymbol(node.parent), owner, line);
         use(checker.getSymbolAtLocation(node), owner, line);
         // `const { save } = store` and `const { save } = await import('./store.ts')` use what they take out, though the name is a new one here.
