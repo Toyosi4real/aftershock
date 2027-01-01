@@ -563,13 +563,27 @@ func (r *reader) implementations(order []string) {
 			all = append(all, unnamed{face, ""})
 		}
 	}
+	// Method sets are worked out once, and only the types that have an interface's rarest method are compared with it in full.
+	having := map[string][]*types.MethodSet{}
+	for _, t := range named {
+		set := types.NewMethodSet(types.NewPointer(t.Type()))
+		for i := 0; i < set.Len(); i++ {
+			name := set.At(i).Obj().Name()
+			having[name] = append(having[name], set)
+		}
+	}
 	for _, f := range all {
 		face := f.face
 		if face.NumMethods() == 0 {
 			continue
 		}
-		for _, t := range named {
-			set := types.NewMethodSet(types.NewPointer(t.Type()))
+		rarest := having[face.Method(0).Name()]
+		for i := 1; i < face.NumMethods(); i++ {
+			if sets := having[face.Method(i).Name()]; len(sets) < len(rarest) {
+				rarest = sets
+			}
+		}
+		for _, set := range rarest {
 			for i := 0; i < face.NumMethods(); i++ {
 				if own := set.Lookup(face.Method(i).Pkg(), face.Method(i).Name()); own == nil || !alike(own.Type(), face.Method(i).Type()) {
 					set = nil
