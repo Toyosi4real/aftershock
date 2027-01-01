@@ -46,7 +46,7 @@ test('JavaScript tests run with the runner their package names, or the one insta
   });
   const tests = (await project.facts()).nodes.filter((n) => n.kind === 'test');
   assert.deepEqual(commandsFor(root, tests).sort(), [
-    '(cd packages/app && npx vitest run test/app.test.ts)', '(cd packages/old && npx jest old.test.js)', '(cd packages/older && npx mocha test/older.test.js)',
+    '(cd packages/app && npx vitest run test/app.test.ts)', '(cd packages/old && npx jest --runTestsByPath old.test.js)', '(cd packages/older && npx mocha test/older.test.js)',
     '(cd packages/small && npx ava small.test.js)', 'npx vitest run tools/plain.test.ts'
   ]);
 });
@@ -104,4 +104,16 @@ test('Django tests are found in tests.py and run through manage.py', async (t) =
   assert.equal(spawnSync((await picked())[0]!, { cwd: root, shell: true, encoding: 'utf8' }).stdout, 'ran test shop.tests.TaxTest.test_tax\n');
   await write({ 'site/pytest.ini': '[pytest]\nDJANGO_SETTINGS_MODULE = site.settings\n' });
   assert.deepEqual(await picked(), ['(cd site && python3 -m pytest shop/tests.py::TaxTest::test_tax)']);
+});
+
+test('a test in a folder with brackets in its name is really run', async (t) => {
+  const { root, project } = await repo(t, {
+    'app/[id]/page.test.mjs': "import { test } from 'node:test';\ntest('page', () => {});\n",
+    'web/package.json': '{ "devDependencies": { "jest": "^29.0.0" } }', 'web/app/[id]/page.test.js': "test('page', () => {});\n"
+  });
+  const tests = (await project.facts()).nodes.filter((n) => n.kind === 'test');
+  const commands = commandsFor(root, tests).sort();
+  assert.deepEqual(commands, ["(cd web && npx jest --runTestsByPath 'app/[id]/page.test.js')", "node --test 'app/[[]id]/page.test.mjs'"]);
+  const ran = spawnSync(commands[1]!, { cwd: root, shell: true, encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined } });
+  assert.match(ran.stdout, /pass 1\b/, ran.stdout + ran.stderr);
 });

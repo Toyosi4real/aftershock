@@ -4,6 +4,14 @@ import type { Node } from './types.ts';
 
 const quote = (s: string): string => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replaceAll("'", `'\\''`)}'`);
 
+/**
+ * A test file as its runner takes it. Folders named after a page's address, such as `app/[id]`, are common, and Node reads the
+ * brackets as a pattern, finds nothing and calls that a success. Jest does the same unless it is told that these are paths.
+ */
+function named(command: string, file: string): string {
+  return command.startsWith('node ') ? file.replace(/[[*?]/g, '[$&]') : file;
+}
+
 /** The nearest folder at or above a file that holds one of these files. */
 function home(root: string, file: string, markers: string[]): string {
   for (let dir = path.dirname(file); ; dir = path.dirname(dir)) {
@@ -39,7 +47,7 @@ function runner(root: string, dir: string): string {
     try {
       const text = fs.readFileSync(path.join(root, at, 'package.json'), 'utf8');
       if (/"vitest"/.test(text)) return 'npx vitest run';
-      if (/"jest"/.test(text)) return 'npx jest';
+      if (/"jest"/.test(text)) return 'npx jest --runTestsByPath';
       if (/"mocha"/.test(text)) return 'npx mocha';
       if (/"ava"/.test(text)) return 'npx ava';
       // Relative paths in the script are right only in the folder the script belongs to.
@@ -98,7 +106,8 @@ export function commandsFor(root: string, tests: Node[]): string[] {
       go.set(key, (go.get(key) ?? new Set()).add(t.name));
     } else {
       const dir = home(root, t.file, ['package.json']);
-      add(dir, runner(root, dir), path.posix.relative(dir, t.file));
+      const command = runner(root, dir);
+      add(dir, command, named(command, path.posix.relative(dir, t.file)));
     }
   }
   for (const [dir, list] of python) {
