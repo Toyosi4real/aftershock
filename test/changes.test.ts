@@ -310,3 +310,9 @@ test('Python: an import that nothing else in the file names is code, for what it
   await write({ 'tool.py': 'def f():\n    return 1\n', 'shop/__init__.py': 'from .b import g\n' });
   assert.deepEqual(await edited(), ['shop/__init__.py#(file)']);
 });
+
+test('a changed list of Python packages is mentioned, and plain words are not', async (t) => {
+  const { project, write } = await repo(t, { 'requirements.txt': 'a==1\n', 'app/dev-requirements.txt': 'b==1\n', 'notes.txt': 'hi\n' });
+  await write({ 'requirements.txt': 'a==2\n', 'app/dev-requirements.txt': 'b==2\n', 'notes.txt': 'hello\n' });
+  assert.deepEqual((await project.compare()).untraced, ['app/dev-requirements.txt', 'requirements.txt']);
+});
