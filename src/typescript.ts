@@ -220,8 +220,9 @@ export function readTypeScript(root: string, files: string[]): Facts {
       const trailing = node.kind === ts.SyntaxKind.SyntaxList && children.at(-1)?.kind === ts.SyntaxKind.CommaToken && children.at(-2)?.kind !== ts.SyntaxKind.OmittedExpression;
       // And so are the brackets around the one plain parameter of an arrow function: `(x) => x` is `x => x`.
       const bare = ts.isArrowFunction(node) && !node.type && !node.typeParameters && node.parameters.length === 1 && lone(node.parameters[0]!);
+      const wrapped = ts.isParenthesizedExpression(node) && optional(node);
       for (const c of trailing ? children.slice(0, -1) : children) {
-        if (!(bare && (c.kind === ts.SyntaxKind.OpenParenToken || c.kind === ts.SyntaxKind.CloseParenToken))) walk(c, owner);
+        if (!((bare || wrapped) && (c.kind === ts.SyntaxKind.OpenParenToken || c.kind === ts.SyntaxKind.CloseParenToken))) walk(c, owner);
       }
       if (ts.isClassDeclaration(node)) overrides(node, owner);
     };
@@ -396,6 +397,13 @@ function exported(node: ts.Node): ts.BinaryExpression & { right: ts.ArrowFunctio
   while (ts.isPropertyAccessExpression(at) && !(ts.isIdentifier(at.expression) && at.expression.text === 'module' && at.name.text === 'exports')) at = at.expression;
   const shared = ts.isPropertyAccessExpression(at) || (ts.isIdentifier(at) && at.text === 'exports' && at !== set.left);
   return shared ? set as ReturnType<typeof exported> : undefined;
+}
+
+/** Whether the brackets around a value only help it over a line break, as in `return ( <p /> )`. Elsewhere they may decide what is worked out first. */
+function optional(node: ts.ParenthesizedExpression): boolean {
+  const inner = node.expression;
+  const whole = ts.isReturnStatement(node.parent) || ts.isVariableDeclaration(node.parent) || ts.isArrowFunction(node.parent);
+  return ts.isJsxElement(inner) || ts.isJsxSelfClosingElement(inner) || ts.isJsxFragment(inner) || (whole && !ts.isObjectLiteralExpression(inner));
 }
 
 /** What a reader sees of text in JSX: line breaks and the spaces around them are only there for whoever edits it. */

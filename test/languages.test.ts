@@ -430,3 +430,11 @@ test('TypeScript: indenting a page again is not a change, but other text or a lo
     assert.equal((await project.compare()).changes.length, 1, body);
   }
 });
+
+test('TypeScript: brackets that only wrap a returned value are layout, but ones that group a sum are not', async (t) => {
+  const { project, write } = await repo(t, { 'a.tsx': 'export const A = (p: { on: boolean }) => p.on && <b />;\nexport function f(a: number) { return a + 1 * 2; }\n' });
+  await write({ 'a.tsx': 'export const A = (p: { on: boolean }) => (\n  p.on && (\n    <b />\n  )\n);\nexport function f(a: number) {\n  return (\n    a + 1 * 2\n  );\n}\n' });
+  assert.deepEqual((await project.compare()).changes, []);
+  await write({ 'a.tsx': 'export const A = (p: { on: boolean }) => p.on && <b />;\nexport function f(a: number) { return (a + 1) * 2; }\n' });
+  assert.deepEqual((await project.compare()).changes.map((c) => c.node.name), ['f']);
+});

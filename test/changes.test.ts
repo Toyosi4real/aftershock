@@ -30,11 +30,11 @@ test('comments, layout and moved lines are not changes', async (t) => {
 });
 
 test('quote style, a comma after the last item and brackets around one parameter are layout, but different text is a change', async (t) => {
-  const LIST = "export const greet = (name: string) => ['hello', name];\nexport const holes = [1, , ];\nexport function join(a: string, b: string) { return a + 'x' + b; }\nexport const twice = (list: number[]) => list.map(n => n * 2);\nexport const wrap = (n: number) => [n].map((m) => (m));\n";
+  const LIST = "export const greet = (name: string) => ['hello', name];\nexport const holes = [1, , ];\nexport function join(a: string, b: string) { return a + 'x' + b; }\nexport const twice = (list: number[]) => list.map(n => n * 2);\nexport const wrap = (n: number) => [n].map((m) => (m + 1) * 2);\n";
   const { project, write } = await repo(t, { 'list.ts': LIST });
-  await write({ 'list.ts': 'export const greet = (name: string,) => [\n  "hello",\n  name,\n];\nexport const holes = [1, , ];\nexport function join(a: string, b: string,) { return a + "x" + b; }\nexport const twice = (list: number[]) => list.map((n) => n * 2);\nexport const wrap = (n: number) => [n].map(m => (m));\n' });
+  await write({ 'list.ts': 'export const greet = (name: string,) => [\n  "hello",\n  name,\n];\nexport const holes = [1, , ];\nexport function join(a: string, b: string,) { return a + "x" + b; }\nexport const twice = (list: number[]) => list.map((n) => n * 2);\nexport const wrap = (n: number) => [n].map(m => (m + 1) * 2);\n' });
   assert.deepEqual((await project.compare()).changes, []);
-  await write({ 'list.ts': LIST.replace("'hello'", "'hallo'").replace('[1, , ]', '[1, ]').replace('(m))', 'm)') });
+  await write({ 'list.ts': LIST.replace("'hello'", "'hallo'").replace('[1, , ]', '[1, ]').replace('(m + 1) * 2', 'm + 1 * 2') });
   assert.deepEqual((await project.compare()).changes.map((c) => c.node.name), ['greet', 'holes', 'wrap']);
 });
 
