@@ -153,6 +153,12 @@ func (r *reader) load(files []string) {
 		}
 		return module(path.Dir(dir))
 	}
+	type parsed struct {
+		u *unit
+		p string
+	}
+	var all []parsed
+	library := map[string]bool{}
 	for _, name := range files {
 		src, err := os.ReadFile(filepath.Join(r.root, name))
 		if err != nil {
@@ -172,10 +178,20 @@ func (r *reader) load(files []string) {
 		if strings.HasSuffix(f.Name.Name, "_test") {
 			p += " test"
 		}
+		library[p] = library[p] || f.Name.Name != "main"
+		all = append(all, parsed{&unit{name: name, ast: f, src: src}, p})
+	}
+	for _, f := range all {
+		p := f.p
+		// A folder may hold a small program beside its package, such as a generator marked "//go:build ignore".
+		// Read as one, the checker would take the first file's word for the name and drop every file that says otherwise.
+		if f.u.ast.Name.Name == "main" && library[p] {
+			p += " main"
+		}
 		if r.packs[p] == nil {
 			r.packs[p] = &pack{path: p}
 		}
-		r.packs[p].units = append(r.packs[p].units, &unit{name: name, ast: f, src: src})
+		r.packs[p].units = append(r.packs[p].units, f.u)
 	}
 }
 

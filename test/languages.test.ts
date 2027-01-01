@@ -443,3 +443,15 @@ test('JavaScript: knows the other names Mocha and Jasmine have for tests and gro
   const { project } = await repo(t, { 'a.test.js': "describe('shop', () => { context('open', () => { specify('sells', () => {}); xit('later', () => {}); }); fdescribe('now', () => { fit('only', () => {}); }); });\n" });
   assert.deepEqual((await project.facts()).nodes.filter((n) => n.kind === 'test').map((n) => n.name), ['shop > open > sells', 'shop > open > later', 'shop > now > only']);
 });
+
+const GO = { 'go.mod': 'module shop\n\ngo 1.22\n', 'shop_test.go': 'package shop\n\nimport "testing"\n\nfunc TestF(t *testing.T) { F() }\n\nfunc TestNone(t *testing.T) {}\n' };
+
+test('Go: a program kept beside a package, such as a generator, does not hide the package', async (t) => {
+  const { project } = await repo(t, { ...GO,
+    'gen.go': '//go:build ignore\n\npackage main\n\nfunc main() { write() }\n\nfunc write() {}\n',
+    'shop.go': 'package shop\n\nfunc F() int { return g() }\n\nfunc g() int { return 1 }\n'
+  });
+  const r = await project.whatIf(['shop.go#g']);
+  assert.deepEqual(names(r, r.tests), ['TestF']);
+  assert.equal(reached(await project.whatIf(['gen.go#write'])).main, '1');
+});
