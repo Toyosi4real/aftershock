@@ -75,7 +75,7 @@ How the history is read:
 
 ## Start
 
-You need Node 24 or newer and Git. Python 3.9+ and Go are only needed for projects that use them.
+You need Node 24 or newer and Git. Python 3.9+ and Go are only needed for projects that use them. Your Python files are read with the newest Python on your path, which may not be the one your project runs on.
 
 ```bash
 git clone https://github.com/Toyosi4real/aftershock && cd aftershock && npm install
@@ -123,7 +123,7 @@ It works offline, listens only on your own computer and never writes to your pro
 - It cannot see through network calls, generated code or names built while the program runs. Run every test before you release.
 - Changed settings, styles and data files are listed, not traced.
 - The fault line score is a rule of thumb. It has not been tested against real bugs the way test picking has.
-- JavaScript tests are run by file, with Vitest, Jest, Mocha or AVA where a package names one and with `node --test` otherwise. Python and Go tests are run by name, Python's with pytest, or with `unittest` or Django's own runner in a project that uses one of them and never mentions pytest.
+- JavaScript tests are run by file, with Vitest, Jest, Mocha, AVA, Playwright or Bun where the file or its package names one and with `node --test` otherwise. Python and Go tests are run by name, Python's with pytest, or with `unittest` or Django's own runner in a project that uses one of them and never mentions pytest. They go through uv, Poetry or Pipenv where the project keeps its environment with one.
 - Python has no required types, so it follows fewer method calls there than in TypeScript or Go.
 
 ## Work on it
