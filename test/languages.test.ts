@@ -455,3 +455,12 @@ test('Go: a program kept beside a package, such as a generator, does not hide th
   assert.deepEqual(names(r, r.tests), ['TestF']);
   assert.equal(reached(await project.whatIf(['gen.go#write'])).main, '1');
 });
+
+test('Go: a function written once for each system is followed in all of its files', async (t) => {
+  const system = (n: number): string => `package shop\n\ntype T struct{}\n\nfunc (T) M() int { return ${n} }\n\nfunc g() int { return h${n}() }\n\nfunc h${n}() int { return ${n} }\n`;
+  const { project } = await repo(t, { ...GO, 'a_darwin.go': system(1), 'a_linux.go': system(2), 'a_windows.go': system(3), 'shop.go': 'package shop\n\nfunc F() int { return g() + T{}.M() }\n' });
+  for (const id of ['a_darwin.go#h1', 'a_linux.go#h2', 'a_windows.go#h3', 'a_darwin.go#T.M', 'a_windows.go#T.M']) {
+    const r = await project.whatIf([id]);
+    assert.deepEqual(names(r, r.tests), ['TestF'], id);
+  }
+});

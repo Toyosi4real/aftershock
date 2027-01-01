@@ -61,6 +61,8 @@ type reader struct {
 	warnings []string
 	packs    map[string]*pack
 	owner    map[types.Object]string
+	named    map[*ast.Ident]string     // the node each declaration was given, by its name in the code
+	twins    map[types.Object][]string // other declarations of the same name, as in files for other systems
 	fakes    map[string]*types.Package
 	unnamed  []unnamed
 }
@@ -92,7 +94,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	r := &reader{root: ask.Root, fset: token.NewFileSet(), nodes: map[string]*node{}, edges: map[[2]string]*edge{}, packs: map[string]*pack{}, owner: map[types.Object]string{}, fakes: map[string]*types.Package{}}
+	r := &reader{root: ask.Root, fset: token.NewFileSet(), nodes: map[string]*node{}, edges: map[[2]string]*edge{}, packs: map[string]*pack{}, owner: map[types.Object]string{}, named: map[*ast.Ident]string{}, twins: map[types.Object][]string{}, fakes: map[string]*types.Package{}}
 	r.load(ask.Files)
 	order := make([]string, 0, len(r.packs))
 	for p := range r.packs {
@@ -285,13 +287,18 @@ func (r *reader) declare(p *pack) {
 				} else if isTest && testName.MatchString(name) {
 					kind = "test"
 				}
-				r.own(p, d.Name, r.add(u, name, kind, d, r.words(u, d)))
+				id := r.add(u, name, kind, d, r.words(u, d))
+				r.own(p, d.Name, id)
+				if d.Name.Name != "init" && d.Name.Name != "_" {
+					r.twin(p, d, id)
+				}
 			case *ast.GenDecl:
 				for _, s := range d.Specs {
 					switch s := s.(type) {
 					case *ast.TypeSpec:
 						id := r.add(u, s.Name.Name, "type", s, r.words(u, s))
 						r.own(p, s.Name, id)
+						r.twin(p, s, id)
 						r.members(p, u, s, id)
 					case *ast.ValueSpec:
 						names := make([]string, len(s.Names))
@@ -311,6 +318,7 @@ func (r *reader) declare(p *pack) {
 						for _, n := range s.Names {
 							r.own(p, n, id)
 						}
+						r.twin(p, s, id)
 					}
 				}
 			}
@@ -320,7 +328,36 @@ func (r *reader) declare(p *pack) {
 	}
 }
 
+// twin notes that a declaration is not the one the checker settled on for its name. A package often has the same function once
+// for each system, in files such as open_linux.go and open_windows.go, and whoever calls it may get any of them.
+func (r *reader) twin(p *pack, d ast.Node, id string) {
+	scope := p.types.Scope()
+	var names []*ast.Ident
+	switch d := d.(type) {
+	case *ast.FuncDecl:
+		if d.Recv != nil && len(d.Recv.List) > 0 {
+			if t := scope.Lookup(receiver(d.Recv.List[0].Type)); t != nil {
+				if chosen, _, _ := types.LookupFieldOrMethod(t.Type(), true, p.types, d.Name.Name); chosen != nil && chosen != p.info.Defs[d.Name] {
+					r.twins[chosen] = append(r.twins[chosen], id)
+				}
+			}
+			return
+		}
+		names = []*ast.Ident{d.Name}
+	case *ast.TypeSpec:
+		names = []*ast.Ident{d.Name}
+	case *ast.ValueSpec:
+		names = d.Names
+	}
+	for _, n := range names {
+		if chosen := scope.Lookup(n.Name); chosen != nil && chosen != p.info.Defs[n] {
+			r.twins[chosen] = append(r.twins[chosen], id)
+		}
+	}
+}
+
 func (r *reader) own(p *pack, name *ast.Ident, id string) {
+	r.named[name] = id
 	if o := p.info.Defs[name]; o != nil {
 		r.owner[o] = id
 	}
@@ -383,14 +420,7 @@ func (r *reader) uses(p *pack) {
 		for _, d := range u.ast.Decls {
 			switch d := d.(type) {
 			case *ast.FuncDecl:
-				id := r.owner[p.info.Defs[d.Name]]
-				if id == "" { // init has no object of its own
-					for _, n := range r.nodes {
-						if n.File == u.name && n.Start == r.fset.Position(d.Pos()).Line && n.Kind != "file" {
-							id = n.ID
-						}
-					}
-				}
+				id := r.named[d.Name]
 				if f, ok := p.info.Defs[d.Name].(*types.Func); ok && d.Recv != nil && len(d.Recv.List) > 0 {
 					sig := f.Type().(*types.Signature)
 					if n, ok := outside[d.Name.Name]; ok && n == [2]int{sig.Params().Len(), sig.Results().Len()} {
@@ -409,9 +439,9 @@ func (r *reader) uses(p *pack) {
 				for _, s := range d.Specs {
 					switch s := s.(type) {
 					case *ast.TypeSpec:
-						r.walk(p, s, r.owner[p.info.Defs[s.Name]])
+						r.walk(p, s, r.named[s.Name])
 					case *ast.ValueSpec:
-						id := r.owner[p.info.Defs[s.Names[0]]]
+						id := r.named[s.Names[0]]
 						if id == "" {
 							id = u.whole
 						}
@@ -434,7 +464,11 @@ func (r *reader) uses(p *pack) {
 func (r *reader) walk(p *pack, n ast.Node, from string) {
 	ast.Inspect(n, func(n ast.Node) bool {
 		if id, ok := n.(*ast.Ident); ok {
-			r.link(from, r.owner[origin(p.info.Uses[id])], id.Pos(), true)
+			used := origin(p.info.Uses[id])
+			r.link(from, r.owner[used], id.Pos(), true)
+			for _, other := range r.twins[used] {
+				r.link(from, other, id.Pos(), false)
+			}
 		}
 		if i, ok := n.(*ast.InterfaceType); ok {
 			if face, ok := p.info.Types[i].Type.(*types.Interface); ok {
