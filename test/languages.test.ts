@@ -539,3 +539,15 @@ test('Python: a name defined twice, for one system and another, or as getter and
     assert.ok(names(r, r.tests).includes(wanted!), name);
   }
 });
+
+test('Python: a fixture picks the tests that ask for it, by parameter, by name in text or through another fixture', async (t) => {
+  const { project } = await repo(t, {
+    'conftest.py': 'import pytest\nfrom shared import far\n\n@pytest.fixture\ndef db():\n    return 1\n\n@pytest.fixture\ndef user(db):\n    return db\n\n@pytest.fixture(autouse=True)\ndef clock():\n    return 1\n',
+    'shared.py': 'import pytest\n\n@pytest.fixture\ndef far():\n    return 1\n',
+    'test_a.py': 'import pytest\n\ndef test_parameter(db):\n    pass\n\ndef test_through(user):\n    pass\n\n@pytest.mark.usefixtures("db")\ndef test_mark():\n    pass\n\ndef test_asks(request):\n    request.getfixturevalue("db")\n\ndef test_far(far):\n    pass\n\ndef test_none():\n    pass\n'
+  });
+  const picked = async (id: string): Promise<string[]> => { const r = await project.whatIf([id]); return names(r, r.tests); };
+  assert.deepEqual(await picked('conftest.py#db'), ['test_asks', 'test_mark', 'test_parameter', 'test_through']);
+  assert.ok((await picked('shared.py#far')).includes('test_far'));
+  assert.equal((await picked('conftest.py#clock')).length, 6);
+});

@@ -33,6 +33,7 @@ class Reader:
         self.methods = {}  # method name -> [ids]
         self.returns = {}  # function id -> (Module, annotation)
         self.fixtures = {}  # file -> {name: id}
+        self.fixed = set()  # the ids of all fixtures
         self.twins = {}  # id -> [ids] that share its name, as on the two sides of an `if`
         self.mentions = []  # text that may be the path of a file
         self.todo = []  # (Module, owner id, class id or None, ast nodes)
@@ -137,6 +138,7 @@ class Reader:
                 self.returns[ident] = (module, node.returns)
                 if any(is_fixture(d) for d in node.decorator_list):
                     self.fixtures.setdefault(file, {})[fixture_name(node)] = ident
+                    self.fixed.add(ident)
                 pending.append((ident, None, [node]))
             elif isinstance(node, ast.ClassDef):
                 self.define(module, node.name, ("class", self.declare_class(module, node, "", is_test, pending)))
@@ -167,13 +169,15 @@ class Reader:
         for ident, _, _ in pending:
             if self.nodes[ident]["kind"] == "test":
                 self.link(ident, whole, self.nodes[ident]["start"])
-        # pytest finds its hooks and fixtures by loading the file, so nothing in the code names them.
+        # pytest finds its hooks and fixtures by loading the file, so nothing in the code names them. In a conftest.py or a file of
+        # tests, a fixture that is not automatic only runs for the tests that ask for it. Elsewhere it may be part of a plugin.
+        asked = is_test or file.split("/")[-1] == "conftest.py"
         for ident, _, body in pending:
             first = body[0] if body else None
             # A value worked out while the file loads can stop everything that loads it.
             if isinstance(first, (ast.Assign, ast.AnnAssign)) and ident != whole and any(isinstance(n, ast.Call) for n in ast.walk(first)):
                 self.link(whole, ident, first.lineno, False)
-            if isinstance(first, FUNCS) and (first.name.startswith("pytest_") or any(is_fixture(d) for d in first.decorator_list)):
+            if isinstance(first, FUNCS) and (first.name.startswith("pytest_") or any(is_fixture(d) for d in first.decorator_list) and not (asked and on_request(first))):
                 self.link(whole, ident, first.lineno, False)
         self.todo.extend((module, i, c, b) for i, c, b in pending)
 
@@ -233,6 +237,14 @@ class Reader:
             if "TestCase" in ast.dump(base) or what and what[0] == "class" and self.is_case(self.classes[what[1]], seen + (cls["id"],)):
                 return True
         return False
+
+    def fixture(self, file, name):
+        """A fixture as the tests near a file see it: written there, or brought in by an import."""
+        own = self.fixtures.get(file, {}).get(name)
+        if own or file not in self.modules:
+            return own
+        what = self.lookup(self.modules[file], name)
+        return what[1] if what and what[0] == "node" and what[1] in self.fixed else None
 
     def find_attrs(self, cls):
         """`self.x = Thing()` anywhere in a class tells us what `self.x` is, and so does `x: Thing` at the top of it, as in a dataclass."""
@@ -344,13 +356,21 @@ class Uses(ast.NodeVisitor):
         places = [self.module.file] + conftests(self.module.file)
         for a in func.args.args + func.args.kwonlyargs:
             for place in places:
-                ident = self.r.fixtures.get(place, {}).get(a.arg)
+                ident = self.r.fixture(place, a.arg)
                 if ident and ident != self.owner:
                     self.r.link(self.owner, ident, func.lineno)
                     kind = self.r.returns.get(ident)
                     if kind and kind[1] is not None:
                         self.local[a.arg] = Uses(self.r, kind[0], None, None).annotation(kind[1])
                     break
+
+    def named_fixture(self, text, line):
+        """A fixture may also be asked for by its name in text, as in `usefixtures("db")` and `getfixturevalue("db")`."""
+        for place in [self.module.file] + conftests(self.module.file):
+            ident = self.r.fixture(place, text)
+            if ident:
+                self.r.link(self.owner, ident, line, False)
+                return
 
     def annotation(self, node):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -419,7 +439,9 @@ class Uses(ast.NodeVisitor):
         text = node.value
         if not isinstance(text, str) or len(text) > 200 or self.owner is None:
             return
-        if re.search(r"[\w-]\.(py|go|html|[cm]?[jt]sx?)$", text) and " " not in text:
+        if text.isidentifier():
+            self.named_fixture(text, node.lineno)
+        elif re.search(r"[\w-]\.(py|go|html|[cm]?[jt]sx?)$", text) and " " not in text:
             self.r.mentions.append({"from": self.owner, "text": text, "line": node.lineno})
         elif re.match(r"^[A-Za-z_]\w*(\.\w+)+$", text):
             file = self.r.find_module(text, self.module.file)
@@ -522,6 +544,11 @@ def fixture_name(func):
             if k.arg == "name" and isinstance(k.value, ast.Constant):
                 return k.value.value
     return func.name
+
+
+def on_request(func):
+    """Whether a fixture runs only for the tests that name it. An automatic one runs for every test near it."""
+    return not any(k.arg == "autouse" for d in func.decorator_list if isinstance(d, ast.Call) and is_fixture(d) for k in d.keywords)
 
 
 def is_fixture(node):
