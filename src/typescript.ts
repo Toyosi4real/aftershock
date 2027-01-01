@@ -161,6 +161,8 @@ export function readTypeScript(root: string, files: string[]): Facts {
           const named = clause?.namedBindings;
           if (named && ts.isNamespaceImport(named)) imports.set(named.name.text, `${from}#*`);
           if (named && ts.isNamedImports(named)) for (const e of named.elements) imports.set(e.name.text, `${from}#${(e.propertyName ?? e.name).text}`);
+          // An import that names nothing is there for what the file does when it loads, so it is code of this file.
+          if (!clause) own.get(fileId)!.push('import', from);
         } else own.get(fileId)!.push(node.getText(source));
         return;
       }

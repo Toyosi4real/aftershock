@@ -271,3 +271,15 @@ test('the server says how to build the page when it has not been built', async (
   assert.equal((await fetch(`http://localhost:${port}/assets/missing.js`)).status, 404);
   assert.equal((await fetch(`http://localhost:${port}/api/version`)).status, 200);
 });
+
+test('an import that is only there to load a file is code, so adding one is a change', async (t) => {
+  const { project, write } = await repo(t, {
+    'src/setup.ts': 'globalThis.name = "x";\n',
+    'src/a.ts': 'export const f = () => 1;\n',
+    'test/a.test.ts': "import { test } from 'node:test';\nimport { f } from '../src/a.ts';\ntest('a', () => { f(); });\n"
+  });
+  await write({ 'src/a.ts': "import './setup.ts';\nexport const f = () => 1;\n" });
+  const r = await project.compare();
+  assert.deepEqual(r.changes.map((c) => `${c.kind} ${c.id}`), ['edited src/a.ts#(file)']);
+  assert.deepEqual(names(r, r.tests), ['a']);
+});
