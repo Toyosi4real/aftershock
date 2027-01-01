@@ -133,7 +133,8 @@ export function readTypeScript(root: string, files: string[]): Facts {
         if (kind === 'test' && (title !== undefined || bare)) { add(node, group + (title ?? 'unnamed test'), 'test'); return; }
         if (kind === 'group' && title !== undefined) { ts.forEachChild(node, (c) => visit(c, `${group}${title} > `)); return; }
       }
-      ts.forEachChild(node, (c) => visit(c, group));
+      if (ts.isBinaryExpression(node)) for (const c of operands(node)) visit(c, group);
+      else ts.forEachChild(node, (c) => visit(c, group));
     };
     ts.forEachChild(source, (c) => visit(c, ''));
     // Signatures with no body after them, as in `declare function`, stand for themselves.
@@ -234,6 +235,7 @@ export function readTypeScript(root: string, files: string[]): Facts {
       }
       if (ts.isStringLiteralLike(node) && /^[^\s]{1,200}[\w-]\.(py|go|html|[cm]?[jt]sx?)$|^\.\.?\/[\w./-]{1,200}$/.test(node.text)) mentions.push({ from: owner, text: node.text, line: lineOf(node.getStart(source)) });
       if (ts.isStringLiteralLike(node) && ts.isElementAccessExpression(node.parent) && node.parent.argumentExpression === node) use(checker.getSymbolAtLocation(node), owner, lineOf(node.getStart(source)));
+      if (ts.isBinaryExpression(node)) { for (const c of operands(node)) walk(c, owner); return; }
       const children = node.getChildren(source);
       // The quotes around text are layout: 'a' and "a" say the same thing.
       if (ts.isStringLiteral(node)) own.get(owner)!.push(JSON.stringify(node.text));
@@ -396,9 +398,18 @@ function aliasesIn(file: string): ts.CompilerOptions | undefined {
   };
 }
 
+/** The parts of `a + b + c` from left to right. Each part is one level deeper than the next, and generated code can have thousands. */
+function operands(node: ts.BinaryExpression): ts.Node[] {
+  const parts: ts.Node[] = [];
+  let at: ts.Expression = node;
+  for (; ts.isBinaryExpression(at); at = at.left) parts.push(at.right, at.operatorToken);
+  return [at, ...parts.reverse()];
+}
+
 /** Whether evaluating this runs other code, leaving out functions that are only defined here. */
 function callsNow(node: ts.Node): boolean {
   if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) return true;
+  if (ts.isBinaryExpression(node)) return operands(node).some(callsNow);
   return !ts.isFunctionLike(node) && !ts.isClassLike(node) && ts.forEachChild(node, callsNow) === true;
 }
 

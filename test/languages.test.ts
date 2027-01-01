@@ -586,3 +586,10 @@ test('Python: values made from themselves or from each other do not stop the rea
   const r = await project.whatIf(['loop.py#f']);
   assert.deepEqual([names(r, r.tests), r.warnings], [['test_f'], []]);
 });
+
+test('a sum of thousands of parts, as in generated code, is read like any other', async (t) => {
+  const sum = Array(3000).fill('1').join(' + ');
+  const { project } = await repo(t, { 'a.py': `x = ${sum}\n`, 'a.ts': `export const y = ${sum};\n`, 'go.mod': 'module a\n', 'a.go': `package a\n\nvar z = ${sum}\n` });
+  const { nodes, warnings } = await project.facts();
+  assert.deepEqual([nodes.filter((n) => n.kind === 'value').map((n) => n.name).sort(), warnings], [['x', 'y', 'z'], []]);
+});

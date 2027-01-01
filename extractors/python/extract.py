@@ -8,6 +8,7 @@ import json
 import os
 import re
 import sys
+import threading
 
 FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
 TEST_FILE = re.compile(r"(^|/)(test_[^/]*|[^/]*_test)\.py$")
@@ -42,7 +43,7 @@ class Reader:
             try:
                 with open(os.path.join(root, file), "rb") as f:
                     self.modules[file] = Module(file, ast.parse(f.read(), file))
-            except (SyntaxError, ValueError, OSError, RecursionError) as e:
+            except (SyntaxError, ValueError, OSError, RecursionError, MemoryError) as e:
                 self.warnings.append("%s could not be read: %s" % (file, e))
         for file in self.modules:
             parts = file[:-3].split("/")
@@ -583,7 +584,20 @@ def strip_doc(node):
     return node
 
 
-if __name__ == "__main__":
+def main():
     ask = json.load(sys.stdin)
     reader = Reader(ask["root"], ask["files"])
     json.dump({"nodes": list(reader.nodes.values()), "edges": list(reader.edges.values()), "warnings": reader.warnings, "mentions": reader.mentions}, sys.stdout)
+    sys.stdout.flush()
+    done.append(True)
+
+
+if __name__ == "__main__":
+    # A sum of a thousand parts, as in generated tables, is a thousand levels deep. Only a thread of its own can have room for that.
+    done = []
+    sys.setrecursionlimit(100000)
+    threading.stack_size(512 * 1024 * 1024)
+    thread = threading.Thread(target=main)
+    thread.start()
+    thread.join()
+    sys.exit(0 if done else 1)
