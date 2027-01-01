@@ -274,6 +274,21 @@ func (r *reader) words(u *unit, n ast.Node) string {
 	}
 }
 
+var output = regexp.MustCompile(`(?i)^\s*(unordered )?output:`)
+
+// printed returns the comment at the end of an example that says what it prints.
+func printed(u *unit, d *ast.FuncDecl) string {
+	for i := len(u.ast.Comments) - 1; i >= 0 && d.Body != nil; i-- {
+		if c := u.ast.Comments[i]; c.Pos() > d.Body.Lbrace && c.End() <= d.Body.Rbrace {
+			if text := c.Text(); output.MatchString(text) {
+				return text
+			}
+			break
+		}
+	}
+	return ""
+}
+
 // orders returns the lines of a comment that tell the compiler what to do, such as "//go:embed page.html" and "//go:build linux".
 func orders(c *ast.CommentGroup) []string {
 	var out []string
@@ -312,7 +327,16 @@ func (r *reader) declare(p *pack) {
 					// TestMain is not a test. It is what runs the others.
 					kind = "test"
 				}
-				id := r.add(u, name, kind, d, r.words(u, d))
+				own := r.words(u, d)
+				if kind == "test" && strings.HasPrefix(name, "Example") {
+					// What an example should print is written in a comment, and without one it is built but never run.
+					if want := printed(u, d); want == "" {
+						kind = "function"
+					} else {
+						own += want
+					}
+				}
+				id := r.add(u, name, kind, d, own)
 				r.own(p, d.Name, id)
 				if d.Name.Name != "init" && d.Name.Name != "_" {
 					r.twin(p, d, id)

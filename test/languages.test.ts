@@ -489,3 +489,13 @@ test('Go: TestMain is not a test of its own, but every test depends on it', asyn
   const r = await project.whatIf(['main_test.go#TestMain']);
   assert.deepEqual([names(r, r.tests), r.totalTests, r.commands, r.unwatched], [['TestF', 'TestNone'], 2, ["go test . -run '^(TestF|TestNone)$'"], []]);
 });
+
+test('Go: an example is a test when it says what it prints, and saying something else is a change', async (t) => {
+  const code = (said: string): string => `package shop\n\nimport "fmt"\n\nfunc ExampleF() {\n\tfmt.Println(1)\n\t// ${said}\n}\n\nfunc ExampleF_more() {\n\tfmt.Println(2)\n\t// Just words.\n}\n`;
+  const { project, write } = await repo(t, { ...GO, 'shop.go': 'package shop\n\nfunc F() int { return 1 }\n', 'example_test.go': code('Output: 1') });
+  const kinds = Object.fromEntries((await project.facts()).nodes.map((n) => [n.name, n.kind]));
+  assert.deepEqual([kinds.ExampleF, kinds.ExampleF_more], ['test', 'function']);
+  await write({ 'example_test.go': code('Output: 3').replace('Just words', 'Other words') });
+  const r = await project.compare();
+  assert.deepEqual(r.changes.map((c) => c.node.name), ['ExampleF']);
+});
