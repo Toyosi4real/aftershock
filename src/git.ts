@@ -11,9 +11,11 @@ export async function git(root: string, ...args: string[]): Promise<string> {
   return gitWith({}, root, ...args);
 }
 
-async function gitWith(env: NodeJS.ProcessEnv, root: string, ...args: string[]): Promise<string> {
-  const { stdout } = await run('git', ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotePath=false', '--no-optional-locks', '-C', root, ...args], { maxBuffer: 1 << 28, env: { ...process.env, ...env } });
-  return stdout;
+async function gitWith({ env = {}, input }: { env?: NodeJS.ProcessEnv; input?: string }, root: string, ...args: string[]): Promise<string> {
+  const running = run('git', ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotePath=false', '--no-optional-locks', '-C', root, ...args], { maxBuffer: 1 << 28, env: { ...process.env, ...env } });
+  // Git may stop before it has read everything. Its own message says why, so a broken pipe has nothing to add.
+  if (input !== undefined) running.child.stdin!.on('error', () => {}).end(input);
+  return (await running).stdout;
 }
 
 export async function findRoot(folder: string): Promise<string> {
@@ -61,16 +63,21 @@ export async function changedFiles(root: string, commit: string): Promise<string
   return [...new Set([...lines(changed), ...lines(fresh)])].sort();
 }
 
-/** The files of an earlier version, unpacked in a temporary folder, so the working folder is never touched. */
+/** What is read of an earlier version: code, pages, and the settings that say where imports lead. */
+const READ = /\.([cm]?[jt]sx?|py|go|html|json|mod)$/;
+
+/** The files of an earlier version that matter here, unpacked in a temporary folder, so the working folder is never touched. */
 export async function withSnapshot<T>(root: string, commit: string, use: (folder: string) => Promise<T>): Promise<T> {
   const folder = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'aftershock-')));
   try {
     const out = path.join(folder, 'files');
     await fs.mkdir(out);
     // Not "git archive", which leaves out files marked export-ignore. Their code would then look brand new.
-    const index = { GIT_INDEX_FILE: path.join(folder, 'index') };
+    const index = { env: { GIT_INDEX_FILE: path.join(folder, 'index') } };
     await gitWith(index, root, 'read-tree', commit);
-    await gitWith(index, root, 'checkout-index', '--all', `--prefix=${out}${path.sep}`);
+    // Pictures, recordings and the like would only be copied to be ignored, and Git LFS would fetch them from the network.
+    const wanted = lines(await gitWith(index, root, 'ls-files', '-z')).filter((f) => READ.test(f));
+    await gitWith({ ...index, input: wanted.map((f) => `${f}\0`).join('') }, root, 'checkout-index', '-z', '--stdin', `--prefix=${out}${path.sep}`);
     return await use(out);
   } finally {
     await fs.rm(folder, { recursive: true, force: true });

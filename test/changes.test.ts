@@ -316,3 +316,12 @@ test('a changed list of Python packages is mentioned, and plain words are not', 
   await write({ 'requirements.txt': 'a==2\n', 'app/dev-requirements.txt': 'b==2\n', 'notes.txt': 'hello\n' });
   assert.deepEqual((await project.compare()).untraced, ['app/dev-requirements.txt', 'requirements.txt']);
 });
+
+test('only files that are read are unpacked from an earlier version, so large media is never fetched', async (t) => {
+  const { root, project, write } = await repo(t, { ...SMALL, 'film.mp4': 'film', '.gitattributes': '*.mp4 filter=far\n' });
+  // Git LFS works like this: a filter fetches the real file when it is unpacked.
+  git(root, 'config', 'filter.far.smudge', `touch "${path.join(root, 'fetched')}"; cat`);
+  await write({ 'b.ts': 'export function b() { return 5; }\nexport function old() { return 2; }\n' });
+  assert.deepEqual((await project.compare()).changes.map((c) => c.id), ['b.ts#b']);
+  await assert.rejects(fs.access(path.join(root, 'fetched')));
+});
