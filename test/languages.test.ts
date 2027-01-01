@@ -355,3 +355,13 @@ test('TypeScript: taking a part out of an object or a file loaded later uses tha
     assert.deepEqual(names(r, r.tests), [wanted]);
   }
 });
+
+test('TypeScript: a page loaded lazily is followed into the component it exports', async (t) => {
+  const { project } = await repo(t, {
+    'Page.tsx': 'export default function Page() { return <b />; }\n',
+    'app.tsx': "import { lazy } from 'react';\nexport const Later = lazy(() => import('./Page'));\n",
+    'app.test.tsx': "import { test } from 'node:test';\nimport { Later } from './app';\ntest('app', () => { <Later />; });\n"
+  });
+  const r = await project.whatIf(['Page.tsx#Page']);
+  assert.deepEqual(reached(r), { Page: '0', Later: '1?', app: '2?' });
+});

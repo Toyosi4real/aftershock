@@ -35,6 +35,7 @@ export function readTypeScript(root: string, files: string[]): Facts {
   const edges = new Map<string, Edge>();
   const owners = new Map<ts.Node, string>();
   const used = new Map<string, number>();
+  const handed: { from: string; file: string; line: number }[] = [];
   const link = (from: string, to: string, line: number, sure: boolean): void => {
     if (from === to) return;
     const key = `${from}\n${to}`;
@@ -179,6 +180,8 @@ export function readTypeScript(root: string, files: string[]): Facts {
         const imported = target(node.arguments[0]);
         const to = imported && owners.get(imported);
         if (to) link(owner, to, lineOf(node.getStart(source)), true);
+        // `lazy(() => import('./Page'))` hands the whole file to a library, which calls what it exports as its default.
+        if (to && node.expression.kind === ts.SyntaxKind.ImportKeyword && !ts.isAwaitExpression(node.parent) && !ts.isPropertyAccessExpression(node.parent)) handed.push({ from: owner, file: byId.get(to)!.file, line: lineOf(node.getStart(source)) });
       }
       if (ts.isIdentifier(node) || ts.isPrivateIdentifier(node)) {
         const text = node.text;
@@ -234,6 +237,7 @@ export function readTypeScript(root: string, files: string[]): Facts {
     for (const s of source.statements) if (!ts.isImportDeclaration(s)) walk(s, fileId);
     for (const [id, words] of own) byId.get(id)!.hash = createHash('sha1').update(words.join('\u0001')).digest('hex').slice(0, 16);
   }
+  for (const { from, file, line } of handed) if (defaults[file]) link(from, defaults[file], line, false);
   // The parser carries on past a mistake, but what it makes of the rest of the file is a guess.
   // Messages 8000 to 8999 are about TypeScript written in a JavaScript file, which reads well enough.
   const warnings = sources.flatMap(({ file, source }) => {
