@@ -161,6 +161,7 @@ function namedInText(nodes: Node[], mentions: Mention[], defaults: Map<string, s
 export class Project {
   readonly root: string;
   #now: { version: string; facts: Promise<Facts> } | undefined;
+  #graph: { facts: Facts; graph: Graph } | undefined;
   #past = new Map<string, Promise<Facts>>();
   #lines: { key: string; lines: Promise<FaultLines> } | undefined;
 
@@ -185,7 +186,12 @@ export class Project {
     return this.#now!.facts;
   }
 
-  async graph(): Promise<Graph> { return new Graph(await this.facts()); }
+  /** Kept with the facts it is made from, because a search asks for it at every letter that is typed. */
+  async graph(): Promise<Graph> {
+    const facts = await this.facts();
+    if (this.#graph?.facts !== facts) this.#graph = { facts, graph: new Graph(facts) };
+    return this.#graph.graph;
+  }
 
   #factsAt(commit: string): Promise<Facts> {
     let facts = this.#past.get(commit);
@@ -229,8 +235,7 @@ export class Project {
   /** What could break if these were changed. */
   async whatIf(ids: string[]): Promise<Report> {
     if (ids.length === 0) throw new Error('Say which code would change');
-    const facts = await this.facts();
-    const graph = new Graph(facts);
+    const [facts, graph] = [await this.facts(), await this.graph()];
     const changes = ids.map((id): Change => {
       const node = graph.nodes.get(id);
       if (!node) throw new Error(`There is no code called "${id}"`);
@@ -247,7 +252,7 @@ export class Project {
     // A commit changes the history without changing a file, so the answer belongs to both.
     const key = `${await this.version()} ${await git(this.root, 'rev-parse', '--verify', '--quiet', 'HEAD').catch(() => '')}`;
     if (this.#lines?.key !== key) {
-      const lines = this.facts().then(async (facts) => faultLines(path.basename(this.root), new Graph(facts), await readHistory(this.root, facts.nodes), facts.warnings));
+      const lines = this.facts().then(async (facts) => faultLines(path.basename(this.root), await this.graph(), await readHistory(this.root, facts.nodes), facts.warnings));
       this.#lines = { key, lines };
       lines.catch(() => { this.#lines = undefined; });
     }
