@@ -128,3 +128,12 @@ test('a test file is run with the runner it imports, whatever else the package u
   const tests = (await project.facts()).nodes.filter((n) => n.kind === 'test');
   assert.deepEqual(commandsFor(root, tests).sort(), ['bun test ./src/bun.test.ts', 'node --test src/plain.test.ts', "npx playwright test 'e2e/\\(shop\\)/buy.spec.ts'", 'npx vitest run src/global.test.ts src/unit.test.ts']);
 });
+
+test('a package that only tests with Bun or Playwright gets that runner, even for files that do not import it', async (t) => {
+  const { root, project } = await repo(t, {
+    'bun/package.json': '{ "scripts": { "test": "bun test" } }', 'bun/a.test.ts': "test('a', () => {});\n",
+    'e2e/package.json': '{ "devDependencies": { "@playwright/test": "^1.50.0" } }', 'e2e/a.spec.ts': "import { test } from './fixtures';\ntest('a', () => {});\n"
+  });
+  const tests = (await project.facts()).nodes.filter((n) => n.kind === 'test');
+  assert.deepEqual(commandsFor(root, tests).sort(), ['(cd bun && bun test ./a.test.ts)', '(cd e2e && npx playwright test a.spec.ts)']);
+});

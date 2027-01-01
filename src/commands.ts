@@ -53,6 +53,8 @@ function runner(root: string, dir: string): string {
       if (/"jest"/.test(text)) return 'npx jest --runTestsByPath';
       if (/"mocha"/.test(text)) return 'npx mocha';
       if (/"ava"/.test(text)) return 'npx ava';
+      if (/"test(:\w+)?"\s*:\s*"[^"]*\bbun test\b/.test(text)) return 'bun test';
+      if (/"@playwright\/test"/.test(text)) return 'npx playwright test';
       // Relative paths in the script are right only in the folder the script belongs to.
       if (at === dir) flags = nodeFlags(text);
     } catch { /* no package.json */ }
