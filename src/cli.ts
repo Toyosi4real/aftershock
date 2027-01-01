@@ -27,11 +27,14 @@ Options
 
 const EXAMPLES: Record<string, string> = { '--repo': '--repo ~/code/my-project', '--base': '--base main', '--port': '--port 4300', '--limit': '--limit 5' };
 
+/** Options that only mean something to some commands. */
+const ONLY: Record<string, string[]> = { base: ['check'], strict: ['check', 'what-if'], json: ['check', 'what-if', 'fault-lines'], limit: ['check', 'what-if', 'fault-lines'], port: ['open'] };
+
 function readArgs() {
   try {
     return parseArgs({
       allowPositionals: true,
-      options: { repo: { type: 'string', default: '.' }, base: { type: 'string', default: 'HEAD' }, port: { type: 'string', default: '4242' }, limit: { type: 'string' }, json: { type: 'boolean' }, strict: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } }
+      options: { repo: { type: 'string', default: '.' }, base: { type: 'string' }, port: { type: 'string' }, limit: { type: 'string' }, json: { type: 'boolean' }, strict: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } }
     });
   } catch (error) {
     // Node's own words here are about how to escape a dash, which is rarely the problem.
@@ -52,7 +55,11 @@ async function main(): Promise<void> {
   // A branch typed after "check" would otherwise be ignored, and the answer would be about the wrong changes.
   if (command !== 'what-if' && command !== 'fault-lines' && name !== undefined) throw new Error(`"${command}" does not take "${name}".${command === 'check' ? ` To compare with a commit or branch, use --base ${name}` : ' Try --help'}`);
   if (command === 'what-if' && !name) throw new Error('Say what would change, for example: aftershock what-if Store.update');
-  const port = Number(values.port);
+  // An option that does nothing here was meant to do something, so the answer would not be the one that was asked for.
+  for (const [option, commands] of Object.entries(ONLY)) {
+    if (values[option as keyof typeof values] !== undefined && !commands.includes(command)) throw new Error(`--${option} does nothing with "${command}". It is for ${commands.map((c) => `"${c}"`).join(', ')}`);
+  }
+  const port = Number(values.port ?? 4242);
   if (command === 'open' && !(Number.isInteger(port) && port >= 1 && port <= 65535)) throw new Error(`--port must be a number from 1 to 65535, not "${values.port}"`);
   // Fault lines are a ranking to read from the top. A report's lists are cut later, so more of each fits.
   const limit = Number(values.limit ?? (command === 'fault-lines' ? 15 : 25));
@@ -72,7 +79,7 @@ async function main(): Promise<void> {
     if (lines.matched === 0 && lines.total > 0) throw new Error(`No code was read from "${names.join('", "')}". Give a file, a folder or part of a name`);
     return console.log(values.json ? JSON.stringify(lines, null, 2) : describeLines(lines));
   }
-  const report = command === 'check' ? await project.compare(values.base) : await project.whatIf([...new Set((await Promise.all(names.map((n) => pickAll(project, n, here)))).flat())]);
+  const report = command === 'check' ? await project.compare(values.base ?? 'HEAD') : await project.whatIf([...new Set((await Promise.all(names.map((n) => pickAll(project, n, here)))).flat())]);
   console.log(values.json ? JSON.stringify(report, null, 2) : describe(report, limit, '. Raise --limit to see them'));
   if (!values.strict) return;
   // Code that could not be read may have no test either, so a check that promises one must not let it through.
