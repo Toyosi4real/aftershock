@@ -99,3 +99,13 @@ test('a folder without Git, or without a commit, has no history and says why', a
 test('a length of time is said in the largest unit that fits', () => {
   assert.deepEqual([3600, 86_400, 45 * 86_400, 214 * 86_400, 800 * 86_400].map((s) => ago(NOW / 1000 - s, NOW)), ['less than a day', '1 day', '45 days', '7 months', '2 years']);
 });
+
+test('a setting that joins nearby blocks of a diff does not blame the code between them', async (t) => {
+  const code = (n: number): string => `export function a() { return ${n}; }\n\nexport function still() { return 1; }\n\nexport function b() { return ${n}; }\n`;
+  const { root, project, write } = await repo(t, { 'a.ts': code(1) });
+  await write({ 'a.ts': code(2) });
+  git(root, 'commit', '-qam', 'both');
+  git(root, 'config', 'diff.interHunkContext', '9');
+  const { churn } = await readHistory(root, (await project.facts()).nodes);
+  assert.deepEqual(['a', 'still', 'b'].map((n) => churn.get(`a.ts#${n}`)?.changes), [2, 1, 2]);
+});

@@ -91,7 +91,7 @@ export async function readHistory(root: string, nodes: Node[], now = Date.now())
   } catch {
     return none('There is no Git history here, so churn is left out of the score');
   }
-  const patch = ['--no-ext-diff', '--no-textconv', '--no-color', '-U0', '-M', '--src-prefix=a/', '--dst-prefix=b/'];
+  const patch = ['--no-ext-diff', '--no-textconv', '--no-color', '-U0', '--inter-hunk-context=0', '-M', '--src-prefix=a/', '--dst-prefix=b/'];
   const log = (merges: string): Promise<string> => git(root, '-c', 'log.showRoot=true', 'log', '--first-parent', merges, `--since=${YEARS}.years`, `-n${MOST}`, '--format=%x00%ct %P', '-p', ...patch, 'HEAD', '--', ...CODE);
   if (!(await git(root, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}').catch(() => ''))) return none('Nothing is committed yet, so churn is left out of the score');
   let text: string;
