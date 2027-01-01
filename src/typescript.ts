@@ -17,9 +17,30 @@ const OPTIONS: ts.CompilerOptions = {
   target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, jsx: ts.JsxEmit.Preserve, types: []
 };
 
+/** What was parsed last time, by file. The language's own library is most of it, and never changes while this runs. */
+let parsed = new Map<string, { text: string; source: ts.SourceFile }>();
+
+/** Reads files the way the compiler does, but parses again only those whose text has changed since the last time. */
+function keeping(host: ts.CompilerHost): ts.CompilerHost {
+  const before = parsed;
+  const library = path.dirname(ts.getDefaultLibFilePath(OPTIONS));
+  parsed = new Map([...before].filter(([name]) => path.dirname(name) === library));
+  return {
+    ...host,
+    getSourceFile(name, settings, onError) {
+      const old = before.get(name);
+      const text = old && path.dirname(name) === library ? old.text : host.readFile(name);
+      if (text === undefined) return host.getSourceFile(name, settings, onError);
+      const source = old?.text === text ? old.source : ts.createSourceFile(name, text, settings, true);
+      parsed.set(name, { text, source });
+      return source;
+    }
+  };
+}
+
 /** Read functions, classes, tests and what each one uses, with names resolved by the TypeScript checker. */
 export function readTypeScript(root: string, files: string[]): Facts {
-  const host = ts.createCompilerHost(OPTIONS);
+  const host = keeping(ts.createCompilerHost(OPTIONS));
   const resolve = resolver(root, files, host);
   const means = new Map<string, string | undefined>();
   host.resolveModuleNameLiterals = (names, from, ...rest) => {
