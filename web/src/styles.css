@@ -93,7 +93,7 @@ small { font-size: 13px; color: var(--soft); }
 @media (max-width: 1080px) and (min-width: 861px) { .lens { padding: 0 13px; } .lens span { display: none; } }
 @media (max-width: 860px) {
   .app { height: auto; min-height: 100%; overflow: visible; } .top { position: static; flex-wrap: wrap; gap: 12px; padding: 16px 16px 0; } .project { padding-left: 12px; } .lens { margin-left: auto; } .find { order: 3; width: auto; flex: 1; margin: 0; } .find kbd { display: none; } .since { order: 4; } .since span { display: none; } .since select { max-width: 132px; padding-left: 14px; }
-  .quake, .open .quake { position: relative; inset: auto; height: 400px; } .legend { right: 16px; left: 16px; bottom: 4px; justify-content: center; gap: 10px; font-size: 12px; } .legend .scale { display: none; } .legend .scale + span { display: none; } .zoom { left: auto; right: 16px; top: 14px; bottom: auto; }
+  .quake, .open .quake { position: relative; inset: auto; height: 400px; } .quake > svg { touch-action: pan-y; } .legend { right: 16px; left: 16px; bottom: 4px; justify-content: center; gap: 10px; font-size: 12px; } .legend .scale { display: none; } .legend .scale + span { display: none; } .zoom { left: auto; right: 16px; top: 14px; bottom: auto; }
   .findings { position: static; width: auto; margin: 14px 12px 20px; } .list, .ranked { max-height: none; overflow: visible; } .parts { padding-left: 14px; } .detail { position: fixed; inset: 40px 0 0; width: auto; border-radius: 22px 22px 0 0; z-index: 6; }
   .quiet { height: auto; padding-top: 48px; } .faults button { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 14px; } .faults .bar { grid-column: 1 / -1; order: 5; }
 }
