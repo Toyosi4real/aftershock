@@ -41,6 +41,24 @@ export async function ask(command: string, args: string[], input: unknown): Prom
   });
 }
 
+let python: Promise<string> | undefined;
+/**
+ * The newest Python that is installed and starts. Each version can read all older code, but not what came after it, and plain
+ * `python3` may be far older than the one a project uses. On a Mac without others it is 3.9, which cannot read a `match`.
+ */
+export function findPython(folders = (process.env.PATH ?? '').split(path.delimiter)): Promise<string> {
+  return (async () => {
+    const names = (await Promise.all(folders.filter(Boolean).map((f) => fs.readdir(f).catch(() => [] as string[])))).flat();
+    const minors = [...new Set(names.flatMap((n) => /^python3\.(\d+)$/.exec(n)?.[1] ?? []))].map(Number).sort((a, b) => b - a);
+    const env = { ...process.env, PATH: folders.join(path.delimiter) };
+    for (const minor of minors) {
+      // A version manager may list a version here that it then refuses to start.
+      if (await promisify(execFile)(`python3.${minor}`, ['-I', '-c', 'import ast'], { env }).then(() => true, () => false)) return `python3.${minor}`;
+    }
+    return 'python3';
+  })();
+}
+
 let goReader: Promise<string> | undefined;
 /** Build the Go reader once per version of its source, and keep it in the user's cache folder. */
 function buildGoReader(): Promise<string> {
@@ -70,7 +88,7 @@ export async function readFacts(root: string, all: string[]): Promise<Facts> {
     else files.push(f);
   }));
   files.sort();
-  const [scripts, python, go] = [files.filter((f) => SCRIPT.test(f)), files.filter((f) => f.endsWith('.py')), files.filter((f) => f.endsWith('.go'))];
+  const [scripts, py, go] = [files.filter((f) => SCRIPT.test(f)), files.filter((f) => f.endsWith('.py')), files.filter((f) => f.endsWith('.go'))];
   const optional = async (name: string, list: string[], read: () => Promise<Facts>): Promise<Facts[]> => {
     if (list.length === 0) return [];
     try {
@@ -82,7 +100,7 @@ export async function readFacts(root: string, all: string[]): Promise<Facts> {
     }
   };
   const parts = (await Promise.all([
-    optional('Python', python, () => ask('python3', ['-I', path.join(EXTRACTORS, 'python/extract.py')], { root, files: python })),
+    optional('Python', py, async () => ask(await (python ??= findPython()), ['-I', path.join(EXTRACTORS, 'python/extract.py')], { root, files: py })),
     optional('Go', go, async () => ask(await buildGoReader(), [], { root, files: go })),
     optional('TypeScript', scripts, async () => readTypeScript(root, scripts))
   ])).flat();

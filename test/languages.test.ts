@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { ask } from '../src/project.ts';
+import { ask, findPython } from '../src/project.ts';
 import { describe } from '../src/text.ts';
 import { names, reached, repo } from './helpers.ts';
 
@@ -550,4 +551,13 @@ test('Python: a fixture picks the tests that ask for it, by parameter, by name i
   assert.deepEqual(await picked('conftest.py#db'), ['test_asks', 'test_mark', 'test_parameter', 'test_through']);
   assert.ok((await picked('shared.py#far')).includes('test_far'));
   assert.equal((await picked('conftest.py#clock')).length, 6);
+});
+
+test('Python: the newest version that starts is used to read the code', async (t) => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'aftershock-python-'));
+  t.after(() => fs.rm(folder, { recursive: true, force: true }));
+  const install = (name: string, code: number): Promise<void> => fs.writeFile(path.join(folder, name), `#!/bin/sh\nexit ${code}\n`, { mode: 0o755 });
+  assert.equal(await findPython([folder]), 'python3');
+  for (const [name, code] of [['python3', 0], ['python3.9', 0], ['python3.12', 0], ['python3.14', 127], ['python3.12-config', 0]] as const) await install(name, code);
+  assert.equal(await findPython([folder, path.join(folder, 'missing')]), 'python3.12');
 });
