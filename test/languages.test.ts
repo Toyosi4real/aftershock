@@ -419,3 +419,14 @@ test('JavaScript: functions written straight onto exports are code of their own'
     assert.deepEqual(names(r, r.tests), [wanted]);
   }
 });
+
+test('TypeScript: indenting a page again is not a change, but other text or a lost space is', async (t) => {
+  const page = (body: string): Record<string, string> => ({ 'page.tsx': `export const Page = () => { return <p>${body}</p>; };\n` });
+  const { project, write } = await repo(t, page('\n  Two\n  lines <b>and</b> bold\n'));
+  await write(page('\n      Two lines <b>and</b> bold\n    '));
+  assert.deepEqual((await project.compare()).changes, []);
+  for (const body of ['\n  Two\n  lines<b>and</b> bold\n', '\n  Three\n  lines <b>and</b> bold\n']) {
+    await write(page(body));
+    assert.equal((await project.compare()).changes.length, 1, body);
+  }
+});

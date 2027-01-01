@@ -213,6 +213,8 @@ export function readTypeScript(root: string, files: string[]): Facts {
       const children = node.getChildren(source);
       // The quotes around text are layout: 'a' and "a" say the same thing.
       if (ts.isStringLiteral(node)) own.get(owner)!.push(JSON.stringify(node.text));
+      // Line breaks between the parts of a page are layout as well. What is left is the text a reader sees.
+      else if (ts.isJsxText(node)) { const shown = pageText(node.text); if (shown) own.get(owner)!.push(shown); }
       else if (children.length === 0 && node.kind !== ts.SyntaxKind.SemicolonToken) own.get(owner)!.push(node.getText(source));
       // So is a comma after the last item of a list.
       const trailing = node.kind === ts.SyntaxKind.SyntaxList && children.at(-1)?.kind === ts.SyntaxKind.CommaToken && children.at(-2)?.kind !== ts.SyntaxKind.OmittedExpression;
@@ -394,6 +396,12 @@ function exported(node: ts.Node): ts.BinaryExpression & { right: ts.ArrowFunctio
   while (ts.isPropertyAccessExpression(at) && !(ts.isIdentifier(at.expression) && at.expression.text === 'module' && at.name.text === 'exports')) at = at.expression;
   const shared = ts.isPropertyAccessExpression(at) || (ts.isIdentifier(at) && at.text === 'exports' && at !== set.left);
   return shared ? set as ReturnType<typeof exported> : undefined;
+}
+
+/** What a reader sees of text in JSX: line breaks and the spaces around them are only there for whoever edits it. */
+function pageText(text: string): string {
+  const lines = text.split(/\r?\n/);
+  return lines.map((l, i) => { const start = i > 0 ? l.trimStart() : l; return i < lines.length - 1 ? start.trimEnd() : start; }).filter(Boolean).join(' ');
 }
 
 /** The module named by `require('x')` or `require('x').part`, when this is one. */
