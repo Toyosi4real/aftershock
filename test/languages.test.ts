@@ -483,3 +483,9 @@ test('Go: a comment that tells the compiler which file to embed or when to build
   await write({ 'shop.go': code('!windows', 'a.html') });
   assert.deepEqual((await project.compare()).changes.map((c) => c.node.name), ['(file)']);
 });
+
+test('Go: TestMain is not a test of its own, but every test depends on it', async (t) => {
+  const { project } = await repo(t, { ...GO, 'shop.go': 'package shop\n\nfunc F() int { return 1 }\n', 'main_test.go': 'package shop\n\nimport (\n\t"os"\n\t"testing"\n)\n\nfunc TestMain(m *testing.M) { os.Exit(m.Run()) }\n' });
+  const r = await project.whatIf(['main_test.go#TestMain']);
+  assert.deepEqual([names(r, r.tests), r.totalTests, r.commands, r.unwatched], [['TestF', 'TestNone'], 2, ["go test . -run '^(TestF|TestNone)$'"], []]);
+});

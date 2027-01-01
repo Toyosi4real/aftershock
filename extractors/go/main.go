@@ -308,7 +308,8 @@ func (r *reader) declare(p *pack) {
 				name, kind := d.Name.Name, "function"
 				if d.Recv != nil && len(d.Recv.List) > 0 {
 					name, kind = receiver(d.Recv.List[0].Type)+"."+name, "method"
-				} else if isTest && testName.MatchString(name) {
+				} else if isTest && testName.MatchString(name) && name != "TestMain" {
+					// TestMain is not a test. It is what runs the others.
 					kind = "test"
 				}
 				id := r.add(u, name, kind, d, r.words(u, d))
