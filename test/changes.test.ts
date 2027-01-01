@@ -238,6 +238,7 @@ test('coding agents get the same answers over MCP', async (t) => {
   assert.match((await call('what_if', { name: 'lonely' })).text, /^If lonely changed: 1 change, 0 other places could break/);
   assert.match((await call('what_if', { name: ['b', 'lonely', 'a.ts#lonely'] })).text, /^If b, lonely changed: 2 changes, 1 other place could break/);
   assert.match((await call('what_if', { name: 'a.ts' })).text, /^If a, lonely changed: 3 changes/);
+  assert.match((await call('what_if', { name: ['b', 'lonely'], limit: 1 })).text, /Changed\n.*\n {2}and 1 more\. Raise the limit to see them\n/);
   assert.deepEqual(await call('what_if', { name: ['b', 'missing'] }), { text: 'Nothing is called "missing"', failed: true });
 });
 

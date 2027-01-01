@@ -20,22 +20,23 @@ export function createMcp(project: Project): McpServer {
     }
   };
 
+  const limit = z.number().int().min(1).max(1000).default(25).describe('How many entries each list shows');
   // An agent may have been started in another folder than the top of the project, where the commands work.
-  const tell = (r: Report): string => describe(r, 25, '', path.resolve('.') === project.root ? '' : project.root);
+  const tell = (r: Report, limit: number): string => describe(r, limit, '. Raise the limit to see them', path.resolve('.') === project.root ? '' : project.root);
 
   server.registerTool('check_changes', {
     title: 'Check my changes',
     description: 'After editing code, lists everything the uncommitted changes could break, changed code no test reaches, and the exact commands for the tests that matter. Reads TypeScript, JavaScript, Python and Go.',
-    inputSchema: { base: z.string().default('HEAD').describe('Commit or branch to compare the working folder with. "main..." means the point where this branch left main') },
+    inputSchema: { base: z.string().default('HEAD').describe('Commit or branch to compare the working folder with. "main..." means the point where this branch left main'), limit },
     annotations: readOnly
-  }, ({ base }) => answer(async () => tell(await project.compare(base))));
+  }, ({ base, limit }) => answer(async () => tell(await project.compare(base), limit)));
 
   server.registerTool('what_if', {
     title: 'What if this changed',
     description: 'Before editing a function, method, class, type or constant, lists what depends on it, directly and indirectly, and which tests cover it. Give a file to ask about everything in it, or several names to ask about one edit that touches them all.',
-    inputSchema: { name: z.union([z.string().min(1), z.array(z.string().min(1)).min(1).max(50)]).describe('A name such as "Store.update", a full id such as "src/store.ts#Store.update", a file such as "src/store.ts", or a list of them') },
+    inputSchema: { name: z.union([z.string().min(1), z.array(z.string().min(1)).min(1).max(50)]).describe('A name such as "Store.update", a full id such as "src/store.ts#Store.update", a file such as "src/store.ts", or a list of them'), limit },
     annotations: readOnly
-  }, ({ name }) => answer(async () => tell(await project.whatIf([...new Set((await Promise.all([name].flat().map((n) => pickAll(project, n)))).flat())]))));
+  }, ({ name, limit }) => answer(async () => tell(await project.whatIf([...new Set((await Promise.all([name].flat().map((n) => pickAll(project, n)))).flat())]), limit)));
 
   server.registerTool('fault_lines', {
     title: 'Where to be careful',
