@@ -12,6 +12,9 @@ export function Quake({ report, selected, pointed, onPoint, onSelect }: { report
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [moved, setMoved] = useState<View | null>(null);
   const drag = useRef<{ x: number; y: number; view: View; far: boolean } | null>(null);
+  /** Fingers on the map, and where two of them were when the second came down. */
+  const fingers = useRef(new Map<number, { x: number; y: number }>());
+  const pinch = useRef<{ apart: number; x: number; y: number; view: View } | null>(null);
   useEffect(() => {
     const watcher = new ResizeObserver(([e]) => setSize({ width: e!.contentRect.width, height: e!.contentRect.height }));
     watcher.observe(box.current!);
@@ -45,8 +48,28 @@ export function Quake({ report, selected, pointed, onPoint, onSelect }: { report
   const at = useMemo(() => new Map(layout.spots.map((s) => [s.hit.id, s])), [layout]);
   const named = useMemo(() => roomForNames(layout, view, labels ? size.width : 0), [layout, labels, view.scale, view.x, size.width]);
 
-  const down = (e: PointerEvent): void => { drag.current = { x: e.clientX, y: e.clientY, view, far: false }; };
+  /** How far apart two fingers are, and the point between them, counted from the corner of the map. */
+  const two = (): { apart: number; x: number; y: number } => {
+    const [a, b] = [...fingers.current.values()] as [{ x: number; y: number }, { x: number; y: number }];
+    const r = box.current!.getBoundingClientRect();
+    return { apart: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), x: (a.x + b.x) / 2 - r.left, y: (a.y + b.y) / 2 - r.top };
+  };
+  const down = (e: PointerEvent): void => {
+    if (e.isPrimary) fingers.current.clear();
+    fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (fingers.current.size === 2) pinch.current = { ...two(), view };
+    drag.current = { x: e.clientX, y: e.clientY, view, far: fingers.current.size > 1 };
+  };
+  const lift = (e: PointerEvent): void => { fingers.current.delete(e.pointerId); if (fingers.current.size < 2) pinch.current = null; };
   const move = (e: PointerEvent): void => {
+    if (fingers.current.has(e.pointerId)) fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const p = pinch.current;
+    if (p) {
+      const now = two();
+      const scale = Math.min(4, Math.max(fit * 0.6, (p.view.scale * now.apart) / p.apart));
+      setMoved({ scale, x: now.x - ((p.x - p.view.x) * scale) / p.view.scale, y: now.y - ((p.y - p.view.y) * scale) / p.view.scale });
+      return;
+    }
     const d = drag.current;
     if (!d) return;
     const [dx, dy] = [e.clientX - d.x, e.clientY - d.y];
@@ -55,11 +78,17 @@ export function Quake({ report, selected, pointed, onPoint, onSelect }: { report
     d.far = true;
     setMoved({ ...d.view, x: d.view.x + dx, y: d.view.y + dy });
   };
-  const up = (): void => { const far = drag.current?.far; drag.current = null; if (!far && pointed === null) onSelect(null); };
+  const up = (e: PointerEvent): void => {
+    const tapped = drag.current?.far === false;
+    lift(e);
+    // The finger that stays down after a pinch must not pull the map along from where the other one was.
+    drag.current = null;
+    if (tapped && pointed === null) onSelect(null);
+  };
 
   return (
     <div className={`quake ${focus ? 'focused' : ''}`}>
-      <svg ref={box} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = null; }} role="group" aria-label="Map of what the change could reach">
+      <svg ref={box} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={(e) => { lift(e); drag.current = null; }} role="group" aria-label="Map of what the change could reach">
         <g transform={`translate(${view.x} ${view.y}) scale(${view.scale})`}>
           <g key={report.changes.map((c) => c.id).join()}>
             {[...layout.zones].reverse().map((z) => <path key={z.distance} d={z.path} className="zone" style={{ fill: `var(--heat-${z.distance})` }} />)}
