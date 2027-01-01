@@ -374,3 +374,13 @@ test('TypeScript: a method is used whether it is named after a dot or in bracket
   const r = await project.whatIf(['store.ts#Store.save']);
   assert.deepEqual(names(r, r.tests), ['brackets']);
 });
+
+test('TypeScript: a call through a type alias may land in any class that implements it', async (t) => {
+  const { project } = await repo(t, {
+    'saver.ts': 'export type Saver = { save(): void };\nexport class Disk implements Saver { save() { write(); } }\nfunction write() {}\nexport function run(s: Saver) { s.save(); }\n',
+    'a.test.ts': "import { test } from 'node:test';\nimport { run } from './saver.ts';\ndeclare const s: any;\ntest('run', () => { run(s); });\n"
+  });
+  const r = await project.whatIf(['saver.ts#write']);
+  assert.equal(reached(r).Saver, '2?');
+  assert.deepEqual(names(r, r.tests), ['run']);
+});

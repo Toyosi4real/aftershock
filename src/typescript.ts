@@ -222,8 +222,9 @@ export function readTypeScript(root: string, files: string[]): Facts {
         if (member.name && IMPLICIT.test(member.name.getText(source))) link(id, to, line, false);
         if (ts.isConstructorDeclaration(member)) { link(id, to, line, true); continue; }
         for (const parent of parents) for (const d of parent.getProperty(member.name!.getText(source))?.declarations ?? []) {
-          const from = owners.get(d);
-          if (from) link(from, to, line, false);
+          // A shape written as `type Saver = { save(): void }` is one piece of code, which then stands for its members.
+          const from = owners.get(d) ?? ownerOf(d);
+          if (from && byId.get(from)!.kind !== 'file') link(from, to, line, false);
         }
       }
     };
