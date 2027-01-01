@@ -19,6 +19,11 @@ export function Detail({ report, id, onSelect, onWhatIf, onClose }: { report: Re
     else api.code(id).then((c) => live && setCode(c), (e: Error) => live && setCode(e.message));
     return () => { live = false; };
   }, [id, removed, report]);
+  // Closing takes the focused button away, which would send someone on a keyboard back to the top of the page.
+  useEffect(() => {
+    const opener = document.activeElement;
+    return () => { if (document.activeElement === document.body && opener?.isConnected) (opener as HTMLElement | SVGElement).focus({ preventScroll: true }); };
+  }, []);
   useEffect(() => { body.current?.querySelector('.used')?.scrollIntoView({ block: 'center' }); }, [code]);
 
   return (
