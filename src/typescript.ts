@@ -170,7 +170,9 @@ export function readTypeScript(root: string, files: string[]): Facts {
       if (ts.isImportDeclaration(node) || (ts.isExportDeclaration(node) && node.moduleSpecifier)) {
         const imported = target(node.moduleSpecifier);
         const to = imported && owners.get(imported);
-        if (to) link(fileId, to, lineOf(node.getStart(source)), true);
+        // `import type` is gone before the code runs, so it never loads the file.
+        const loads = !(ts.isImportDeclaration(node) ? node.importClause?.isTypeOnly : node.isTypeOnly);
+        if (to && loads) link(fileId, to, lineOf(node.getStart(source)), true);
         const from = node.moduleSpecifier!.getText(source).slice(1, -1);
         if (ts.isImportDeclaration(node)) {
           const clause = node.importClause;

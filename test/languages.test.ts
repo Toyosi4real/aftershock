@@ -561,3 +561,14 @@ test('Python: the newest version that starts is used to read the code', async (t
   for (const [name, code] of [['python3', 0], ['python3.9', 0], ['python3.12', 0], ['python3.14', 127], ['python3.12-config', 0]] as const) await install(name, code);
   assert.equal(await findPython([folder, path.join(folder, 'missing')]), 'python3.12');
 });
+
+test('TypeScript: importing only a type does not load the file it is in', async (t) => {
+  const { project } = await repo(t, {
+    'shop.ts': 'export interface Shop { open: boolean }\nstart();\nfunction start() {}\n',
+    'type.test.ts': "import { test } from 'node:test';\nimport type { Shop } from './shop.ts';\ntest('type', () => { const s: Shop = { open: true }; });\n",
+    'load.test.ts': "import { test } from 'node:test';\nimport './shop.ts';\ntest('load', () => {});\n"
+  });
+  const picked = async (id: string): Promise<string[]> => { const r = await project.whatIf([id]); return names(r, r.tests); };
+  assert.deepEqual(await picked('shop.ts#start'), ['load']);
+  assert.deepEqual(await picked('shop.ts#Shop'), ['type']);
+});
