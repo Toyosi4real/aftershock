@@ -33,6 +33,7 @@ class Reader:
         self.methods = {}  # method name -> [ids]
         self.returns = {}  # function id -> (Module, annotation)
         self.fixtures = {}  # file -> {name: id}
+        self.twins = {}  # id -> [ids] that share its name, as on the two sides of an `if`
         self.mentions = []  # text that may be the path of a file
         self.todo = []  # (Module, owner id, class id or None, ast nodes)
         for file in files:
@@ -88,6 +89,13 @@ class Reader:
             if old is None or (sure and not old["sure"]):
                 self.edges[(source, target)] = {"from": source, "to": target, "line": line, "sure": sure}
 
+    def define(self, module, name, what):
+        """A file may define a name more than once, for one system or version and for another. Which one counts is only known when it runs."""
+        before = module.scope.get(name)
+        if before and before[0] in ("node", "class"):
+            self.twins[what[1]] = self.twins.get(before[1], []) + [before[1]]
+        module.scope[name] = what
+
     def find_module(self, name, near):
         """The file a dotted name means. Projects keep sources in different folders, so match by ending and prefer the closest."""
         found = self.names.get(name) or self.loose.get(name, [])
@@ -125,13 +133,13 @@ class Reader:
             if isinstance(node, FUNCS):
                 test = is_test and node.name.startswith("test")
                 ident = self.add(module, node, node.name, "test" if test else "function", [node])
-                module.scope[node.name] = ("node", ident)
+                self.define(module, node.name, ("node", ident))
                 self.returns[ident] = (module, node.returns)
                 if any(is_fixture(d) for d in node.decorator_list):
                     self.fixtures.setdefault(file, {})[fixture_name(node)] = ident
                 pending.append((ident, None, [node]))
             elif isinstance(node, ast.ClassDef):
-                module.scope[node.name] = ("class", self.declare_class(module, node, "", is_test, pending))
+                self.define(module, node.name, ("class", self.declare_class(module, node, "", is_test, pending)))
             elif isinstance(node, (ast.Assign, ast.AnnAssign)):
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
                 names = [n.id for t in targets for n in ast.walk(t) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)]
@@ -183,7 +191,9 @@ class Reader:
         for m in members:
             test = is_test and m.name.startswith("test")
             mid = self.add(module, m, "%s.%s" % (name, m.name), "test" if test else "method", [m])
-            info["methods"].setdefault(m.name, mid)
+            if info["methods"].setdefault(m.name, mid) != mid:
+                # The getter and the setter of a property share a name, and so do overloads.
+                self.twins.setdefault(info["methods"][m.name], []).append(mid)
             self.methods.setdefault(m.name, []).append(mid)
             self.returns[mid] = (module, m.returns)
             if any(is_fixture(d) for d in m.decorator_list):
@@ -396,6 +406,8 @@ class Uses(ast.NodeVisitor):
         what = self.resolve(node)
         if what and what[0] in ("node", "class") and self.owner:
             self.r.link(self.owner, what[1], node.lineno)
+            for other in self.r.twins.get(what[1], []):
+                self.r.link(self.owner, other, node.lineno, False)
         return what
 
     def visit_Name(self, node):

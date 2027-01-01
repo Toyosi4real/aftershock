@@ -528,3 +528,14 @@ test('Python: a module of a package is not mistaken for the one of the same name
   assert.deepEqual(Object.keys(reached(await project.whatIf(['shop/tools/json.py#dumps']))), ['dumps', 'theirs']);
   assert.deepEqual(Object.keys(reached(await project.whatIf(['lib/queue.py#put']))), ['put', 'beside']);
 });
+
+test('Python: a name defined twice, for one system and another, or as getter and setter, is followed to both', async (t) => {
+  const { project } = await repo(t, {
+    'tool.py': 'import sys\n\nif sys.platform == "win32":\n    def f():\n        return old()\nelse:\n    def f():\n        return 2\n\ndef old():\n    return 1\n\nclass Box:\n    @property\n    def size(self):\n        return 1\n\n    @size.setter\n    def size(self, value):\n        keep(value)\n\ndef keep(value):\n    pass\n',
+    'test_tool.py': 'from tool import f, Box\n\ndef test_f():\n    f()\n\ndef test_box(box: Box):\n    box.size = 2\n'
+  });
+  for (const [name, wanted] of [['old', 'test_f'], ['keep', 'test_box']]) {
+    const r = await project.whatIf([`tool.py#${name}`]);
+    assert.ok(names(r, r.tests).includes(wanted!), name);
+  }
+});
