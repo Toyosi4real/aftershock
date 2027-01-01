@@ -33,6 +33,7 @@ class Reader:
         self.methods = {}  # method name -> [ids]
         self.returns = {}  # function id -> (Module, annotation)
         self.fixtures = {}  # file -> {name: id}
+        self.asking = set()  # values whose kind is being worked out right now
         self.fixed = set()  # the ids of all fixtures
         self.twins = {}  # id -> [ids] that share its name, as on the two sides of an `if`
         self.mentions = []  # text that may be the path of a file
@@ -405,7 +406,14 @@ class Uses(ast.NodeVisitor):
                 return ("instance", what[1])
             if what and what[0] == "node" and what[1] in self.r.returns:
                 module, returns = self.r.returns[what[1]]
-                return Uses(self.r, module, None, None).annotation(returns) if returns is not None else None
+                # `reader = reader()` says that a name is made from itself, and two names may be made from each other.
+                if returns is None or what[1] in self.r.asking:
+                    return None
+                self.r.asking.add(what[1])
+                try:
+                    return Uses(self.r, module, None, None).annotation(returns)
+                finally:
+                    self.r.asking.discard(what[1])
             return None
         if isinstance(node, ast.Attribute):
             base = self.resolve(node.value)
@@ -415,9 +423,15 @@ class Uses(ast.NodeVisitor):
                 full = "%s.%s" % (base[1], node.attr)
                 return found or (("package", full, base[2]) if self.r.find_module(full, base[2]) else None)
             if base and base[0] == "node" and base[1] in self.r.returns and self.r.nodes[base[1]]["kind"] == "value":
-                module, made = self.r.returns[base[1]]
-                inner = Uses(self.r, module, None, None)
-                base = inner.resolve(made) if isinstance(made, ast.Call) else inner.annotation(made)
+                ident = base[1]
+                module, made = self.r.returns[ident]
+                inner, base = Uses(self.r, module, None, None), None
+                if ident not in self.r.asking:
+                    self.r.asking.add(ident)
+                    try:
+                        base = inner.resolve(made) if isinstance(made, ast.Call) else inner.annotation(made)
+                    finally:
+                        self.r.asking.discard(ident)
             if base and base[0] in ("class", "instance"):
                 return self.r.member(base[1], node.attr)
         return None

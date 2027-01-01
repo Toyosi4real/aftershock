@@ -577,3 +577,12 @@ test('a folder called build is read when it is among the sources, and not when i
   const { project } = await repo(t, { 'src/build/plan.ts': 'export const plan = () => 1;\n', 'packages/a/src/cli/build/go.py': 'def go():\n    pass\n', 'build/out.js': 'var out = 1;\n', 'packages/a/dist/index.js': 'var index = 1;\n' });
   assert.deepEqual([...new Set((await project.facts()).nodes.map((n) => n.file))].sort(), ['packages/a/src/cli/build/go.py', 'src/build/plan.ts']);
 });
+
+test('Python: values made from themselves or from each other do not stop the reader', async (t) => {
+  const { project } = await repo(t, {
+    'loop.py': 'def reader():\n    return f\n\nreader = reader()\na = b.make()\nb = a.make()\n\ndef f():\n    return a.go() + reader.go()\n',
+    'test_loop.py': 'from loop import f\n\ndef test_f():\n    f()\n'
+  });
+  const r = await project.whatIf(['loop.py#f']);
+  assert.deepEqual([names(r, r.tests), r.warnings], [['test_f'], []]);
+});
