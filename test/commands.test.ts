@@ -152,3 +152,10 @@ test('Python tests run in the virtual environment of their project, or the one i
   await write({ '.venv/bin/python': '', 'services/own/.venv/bin/python': '' });
   assert.deepEqual(commandsFor(root, tests), ['(cd services/api && ../../.venv/bin/python -m pytest test_api.py::test_a)', '(cd services/own && .venv/bin/python -m pytest test_own.py::test_a)']);
 });
+
+test('Python tests run through uv, Poetry or Pipenv where one of them keeps the environment', async (t) => {
+  const files = Object.fromEntries([['a', 'uv.lock'], ['b', 'poetry.lock'], ['c', 'Pipfile.lock']].flatMap(([dir, lock]) => [[`${dir}/pyproject.toml`, '[project]\n'], [`${dir}/${lock}`, ''], [`${dir}/test_x.py`, 'import pytest\n\ndef test_x():\n    pass\n']]));
+  const { root, project } = await repo(t, files);
+  const tests = (await project.facts()).nodes.filter((n) => n.kind === 'test');
+  assert.deepEqual(commandsFor(root, tests), ['uv', 'poetry', 'pipenv'].map((tool, i) => `(cd ${'abc'[i]} && ${tool} run python -m pytest test_x.py::test_x)`));
+});

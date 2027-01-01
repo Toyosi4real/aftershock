@@ -89,6 +89,9 @@ function pythonFor(root: string, dir: string): string {
   for (let at = dir; ; at = path.posix.dirname(at)) {
     const own = ['.venv/bin/python', 'venv/bin/python'].find((f) => fs.existsSync(path.join(root, at, f)));
     if (own) return quote(path.posix.join(path.posix.relative(dir, at), own));
+    // These keep the environment where only they can find it, until they are asked to run something in it.
+    const manager = [['uv.lock', 'uv'], ['poetry.lock', 'poetry'], ['Pipfile.lock', 'pipenv']].find(([lock]) => fs.existsSync(path.join(root, at, lock!)));
+    if (manager) return `${manager[1]} run python`;
     if (at === '.') return 'python3';
   }
 }
