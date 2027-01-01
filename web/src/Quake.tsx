@@ -87,6 +87,7 @@ export function Quake({ report, selected, pointed, onPoint, onSelect }: { report
         <span><svg viewBox="-8 -8 16 16"><circle r="5" className="dot" /></svg>Code</span>
         <span><svg viewBox="-8 -8 16 16"><path d={TRIANGLE} className="dot" /></svg>Test</span>
         <span><svg viewBox="-8 -8 16 16"><rect x="-4" y="-4" width="8" height="8" className="dot" /></svg>File loading</span>
+        {report.hits.some((h) => !h.sure) && <span><svg className="dashes" viewBox="-12 -8 24 16"><path d="M-12 0H12" className="route maybe lit" /></svg>Possible</span>}
       </div>
       <div className="zoom"><button onClick={() => zoom(1.35)} aria-label="Zoom in">+</button><button onClick={() => zoom(1 / 1.35)} aria-label="Zoom out">−</button><button onClick={() => setMoved(null)} disabled={!moved}>Fit</button></div>
     </div>
