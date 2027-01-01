@@ -464,3 +464,11 @@ test('Go: a function written once for each system is followed in all of its file
     assert.deepEqual(names(r, r.tests), ['TestF'], id);
   }
 });
+
+test('Go: importing a package only for what it does when it loads is a change', async (t) => {
+  const { project, write } = await repo(t, { ...GO, 'driver/driver.go': 'package driver\n\nfunc init() {}\n', 'shop.go': 'package shop\n\nfunc F() int { return 1 }\n' });
+  await write({ 'shop.go': 'package shop\n\nimport _ "shop/driver"\n\nfunc F() int { return 1 }\n' });
+  const r = await project.compare();
+  assert.deepEqual(r.changes.map((c) => c.id), ['shop.go#(file)']);
+  assert.deepEqual(names(r, r.tests), ['TestF', 'TestNone']);
+});

@@ -278,6 +278,12 @@ func (r *reader) declare(p *pack) {
 	for _, u := range p.units {
 		var loose []string
 		isTest := strings.HasSuffix(u.name, "_test.go")
+		for _, i := range u.ast.Imports {
+			// Nothing else names a package that is imported only for what it does when it loads, such as a database driver.
+			if i.Name != nil && i.Name.Name == "_" {
+				loose = append(loose, "import "+i.Path.Value)
+			}
+		}
 		for _, d := range u.ast.Decls {
 			switch d := d.(type) {
 			case *ast.FuncDecl:
