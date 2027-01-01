@@ -344,3 +344,14 @@ test('TypeScript: a file that exports nothing is still followed to the files tha
     assert.deepEqual(names(r, r.tests), [name]);
   }
 });
+
+test('TypeScript: taking a part out of an object or a file loaded later uses that part', async (t) => {
+  const { project } = await repo(t, {
+    'tool.ts': 'export function f() { return 1; }\nexport function g() { return 1; }\nexport const store = { a: 1 };\nexport interface Saver { save(): void; load(): void }\n',
+    'a.test.ts': "import { test } from 'node:test';\nimport type { Saver } from './tool.ts';\ntest('later', async () => { const { f } = await import('./tool.ts'); f(); });\ntest('renamed', async () => { const { g: other } = await import('./tool.ts'); other(); });\nconst run = ({ save }: Saver) => save();\ntest('part', () => { run({ save() {}, load() {} }); });\ntest('none', () => {});\n"
+  });
+  for (const [name, wanted] of [['f', 'later'], ['g', 'renamed'], ['Saver.save', 'part']]) {
+    const r = await project.whatIf([`tool.ts#${name}`]);
+    assert.deepEqual(names(r, r.tests), [wanted]);
+  }
+});

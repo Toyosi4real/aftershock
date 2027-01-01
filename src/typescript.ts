@@ -188,6 +188,9 @@ export function readTypeScript(root: string, files: string[]): Facts {
         if (text === 'globalThis') return;
         if (ts.isShorthandPropertyAssignment(node.parent)) use(checker.getShorthandAssignmentValueSymbol(node.parent), owner, line);
         use(checker.getSymbolAtLocation(node), owner, line);
+        // `const { save } = store` and `const { save } = await import('./store.ts')` use what they take out, though the name is a new one here.
+        const part = node.parent;
+        if (ts.isBindingElement(part) && part.name === node && !part.propertyName && !part.dotDotDotToken && ts.isObjectBindingPattern(part.parent)) use(checker.getTypeAtLocation(part.parent).getProperty(text), owner, line);
         return;
       }
       if (ts.isStringLiteralLike(node) && /^[^\s]{1,200}[\w-]\.(py|go|html|[cm]?[jt]sx?)$|^\.\.?\/[\w./-]{1,200}$/.test(node.text)) mentions.push({ from: owner, text: node.text, line: lineOf(node.getStart(source)) });
