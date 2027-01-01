@@ -60,6 +60,8 @@ test('Node tests are run with the options the package\'s own test script needs t
     'old/app.test.js': TEST,
     'bare/package.json': '{ "scripts": { "test": "node scripts/check.js" } }',
     'bare/app.test.js': TEST,
+    'tsx/package.json': '{ "scripts": { "test": "cross-env TZ=UTC NODE_ENV=test tsx --test --no-warnings" } }',
+    'tsx/app.test.ts': TEST,
     'broken/package.json': '{ "scripts": ',
     'broken/app.test.js': TEST
   });
@@ -68,6 +70,7 @@ test('Node tests are run with the options the package\'s own test script needs t
     '(cd bare && node --test app.test.js)',
     '(cd broken && node --test app.test.js)',
     '(cd old && node --test -r ./setup.js --env-file=.env app.test.js)',
+    '(cd tsx && TZ=UTC NODE_ENV=test npx tsx --test --no-warnings app.test.ts)',
     'node --test --import tsx --test-timeout=60000 test/app.test.ts'
   ]);
 });

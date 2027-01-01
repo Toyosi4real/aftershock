@@ -12,7 +12,7 @@ function named(command: string, file: string): string {
   // Playwright takes an expression to search the paths with, and Bun part of a name unless it starts like a path.
   if (command === 'npx playwright test') return file.replace(/[[\](){}+*?^$|\\]/g, '\\$&');
   if (command === 'bun test') return `./${file}`;
-  return command.startsWith('node ') ? file.replace(/[[*?]/g, '[$&]') : file;
+  return command.includes(' --test') ? file.replace(/[[*?]/g, '[$&]') : file;
 }
 
 /** The nearest folder at or above a file that holds one of these files. */
@@ -24,28 +24,34 @@ function home(root: string, file: string, markers: string[]): string {
 }
 
 const ALONE = /^--(experimental-(strip|transform)-types|experimental-test-module-mocks|enable-source-maps|no-warnings|((import|require|loader|experimental-loader|env-file|env-file-if-exists|conditions|test-timeout|test-concurrency)=\S+))$/;
+const SETTING = /^[A-Za-z_]\w*=[\w./:,@%+-]*$/;
 const WITH_VALUE = /^(--import|--require|-r|--loader|--experimental-loader|--env-file|--env-file-if-exists|--conditions|-C)$/;
 
 /**
- * The options a package's own test script gives Node to make its tests load at all, such as `--import tsx`.
+ * Node's test runner, with what a package's own test script adds to make its tests load at all, such as `--import tsx`.
  * Without them the picked tests could fail for a reason that has nothing to do with the change.
  */
-function nodeFlags(packageJson: string): string {
+function nodeTest(packageJson: string): string {
   let script: unknown;
-  try { script = (JSON.parse(packageJson) as { scripts?: { test?: unknown } }).scripts?.test; } catch { return ''; }
-  const words = typeof script === 'string' ? script.split(/&&|\|\||;/).map((part) => part.trim().split(/\s+/)).find((w) => w[0] === 'node' && w.includes('--test')) : undefined;
-  if (!words) return '';
+  try { script = (JSON.parse(packageJson) as { scripts?: { test?: unknown } }).scripts?.test; } catch { return 'node --test'; }
+  const parts = typeof script === 'string' ? script.split(/&&|\|\||;/).map((part) => part.trim().split(/\s+/)) : [];
+  // Settings for one command are written in front of it, as in `TZ=UTC node --test`, with cross-env where Windows has to read them too.
+  const start = (w: string[]): number => w.findIndex((x) => x !== 'cross-env' && !SETTING.test(x));
+  const words = parts.find((w) => ['node', 'tsx'].includes(w[start(w)] ?? '') && w.includes('--test'));
+  if (!words) return 'node --test';
+  const at = start(words);
   const kept: string[] = [];
-  for (let i = 1; i < words.length; i++) {
+  for (let i = at + 1; i < words.length; i++) {
     if (ALONE.test(words[i]!)) kept.push(words[i]!);
     else if (WITH_VALUE.test(words[i]!) && i + 1 < words.length) kept.push(words[i]!, words[++i]!);
   }
-  return kept.map((w) => ` ${w}`).join('');
+  const settings = words.slice(0, at).filter((w) => w !== 'cross-env');
+  return [...settings, words[at] === 'tsx' ? 'npx tsx' : 'node', '--test', ...kept].join(' ');
 }
 
 /** The test runner a package names, or the one its workspace names further up, where shared tools are usually installed. */
 function runner(root: string, dir: string): string {
-  let flags = '';
+  let plain = 'node --test';
   for (let at = dir; ; at = path.dirname(at)) {
     try {
       const text = fs.readFileSync(path.join(root, at, 'package.json'), 'utf8');
@@ -56,9 +62,9 @@ function runner(root: string, dir: string): string {
       if (/"test(:\w+)?"\s*:\s*"[^"]*\bbun test\b/.test(text)) return 'bun test';
       if (/"@playwright\/test"/.test(text)) return 'npx playwright test';
       // Relative paths in the script are right only in the folder the script belongs to.
-      if (at === dir) flags = nodeFlags(text);
+      if (at === dir) plain = nodeTest(text);
     } catch { /* no package.json */ }
-    if (at === '.') return `node --test${flags}`;
+    if (at === '.') return plain;
   }
 }
 
@@ -73,7 +79,7 @@ function importedRunner(root: string, dir: string, file: string): string | undef
   if (found.includes('vitest')) return 'npx vitest run';
   if (found.includes('@jest/globals')) return 'npx jest --runTestsByPath';
   if (found.includes('ava')) return 'npx ava';
-  return found.includes('node:test') ? `node --test${nodeFlags(read(path.join(root, dir, 'package.json')))}` : undefined;
+  return found.includes('node:test') ? nodeTest(read(path.join(root, dir, 'package.json'))) : undefined;
 }
 
 const read = (file: string): string => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
