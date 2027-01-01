@@ -64,7 +64,7 @@ function buildGoReader(): Promise<string> {
   return goReader ??= (async () => {
     const source = path.join(EXTRACTORS, 'go');
     const version = createHash('sha1').update(await fs.readFile(path.join(source, 'main.go'))).digest('hex').slice(0, 12);
-    const folder = path.join(process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), '.cache'), 'aftershock');
+    const folder = path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'aftershock');
     const binary = path.join(folder, `extract-${version}${process.platform === 'win32' ? '.exe' : ''}`);
     try { await fs.access(binary); } catch {
       await fs.mkdir(folder, { recursive: true });
