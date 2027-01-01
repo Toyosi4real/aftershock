@@ -394,3 +394,16 @@ test('JavaScript: a name taken from require is used by the code that says it, no
   assert.ok(!r.hits.some((h) => h.id === 'a.test.js#(file)' && h.sure && h.distance === 1), 'the line that requires it is not a use');
   assert.equal(reached(r).h, '1');
 });
+
+test('a list of exports does not use what it lists, so only the tests of the changed function are picked', async (t) => {
+  const code = 'function f() { return 1; }\nfunction h() { return 2; }\n';
+  const { project } = await repo(t, {
+    'old.js': `${code}module.exports = { f, h };\n`, 'new.ts': `${code}export { f, h as other };\n`,
+    'old.test.js': "const { test } = require('node:test');\nconst { f, h } = require('./old');\ntest('f', () => { f(); });\ntest('h', () => { h(); });\n",
+    'new.test.ts': "import { test } from 'node:test';\nimport { f, other } from './new.ts';\ntest('f', () => { f(); });\ntest('h', () => { other(); });\n"
+  });
+  for (const file of ['old.js', 'new.ts']) {
+    const r = await project.whatIf([`${file}#h`]);
+    assert.deepEqual(names(r, r.tests), ['h'], file);
+  }
+});

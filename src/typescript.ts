@@ -193,6 +193,8 @@ export function readTypeScript(root: string, files: string[]): Facts {
         if (text === 'globalThis') return;
         // `const { rate } = require('./rates')` only brings a name in, as an import does. The code that goes on to say `rate` is what uses it.
         if (taken && node.pos >= taken.pos && node.end <= taken.end) return;
+        // Listing a function among the exports does not run it. Whoever imports it is followed to the function itself.
+        if (ts.isExportSpecifier(node.parent) || (ts.isShorthandPropertyAssignment(node.parent) && shares(node.parent.parent))) return;
         if (ts.isShorthandPropertyAssignment(node.parent)) use(checker.getShorthandAssignmentValueSymbol(node.parent), owner, line);
         use(checker.getSymbolAtLocation(node), owner, line);
         // `const { save } = store` and `const { save } = await import('./store.ts')` use what they take out, though the name is a new one here.
@@ -370,6 +372,11 @@ function callsNow(node: ts.Node): boolean {
 /** Whether a parameter is a name and nothing else, so that an arrow function may be written without brackets around it. */
 function lone(p: ts.ParameterDeclaration): boolean {
   return ts.isIdentifier(p.name) && !p.type && !p.initializer && !p.dotDotDotToken && !p.questionToken && !p.modifiers?.length;
+}
+
+/** Whether this is the list in `module.exports = { rate, tax }`. */
+function shares(node: ts.ObjectLiteralExpression): boolean {
+  return ts.isBinaryExpression(node.parent) && node.parent.right === node && /^(module\.)?exports$/.test(node.parent.left.getText());
 }
 
 /** The module named by `require('x')` or `require('x').part`, when this is one. */
