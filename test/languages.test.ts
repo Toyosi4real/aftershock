@@ -365,3 +365,12 @@ test('TypeScript: a page loaded lazily is followed into the component it exports
   const r = await project.whatIf(['Page.tsx#Page']);
   assert.deepEqual(reached(r), { Page: '0', Later: '1?', app: '2?' });
 });
+
+test('TypeScript: a method is used whether it is named after a dot or in brackets', async (t) => {
+  const { project } = await repo(t, {
+    'store.ts': 'export interface Store { save(): void; load(): void }\n',
+    'a.test.ts': "import { test } from 'node:test';\nimport type { Store } from './store.ts';\ndeclare const s: Store;\ntest('brackets', () => { s['save'](); });\ntest('dot', () => { s.load(); });\n"
+  });
+  const r = await project.whatIf(['store.ts#Store.save']);
+  assert.deepEqual(names(r, r.tests), ['brackets']);
+});
