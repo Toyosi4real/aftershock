@@ -156,6 +156,9 @@ test('the command line answers, and --strict fails when changed code has no test
   const run = (...args: string[]) => spawnSync(process.execPath, [CLI, '--repo', root, ...args], { encoding: 'utf8' });
   assert.match(run('what-if', 'b').stdout, /1 change, 1 other place could break, 1 of 2 tests would notice/);
   assert.match(run('what-if', 'b', 'lonely', 'a.ts#lonely').stdout, /If b, lonely changed: 2 changes, 1 other place could break/);
+  const from = (cwd: string): string => spawnSync(process.execPath, [CLI, '--repo', root, 'what-if', 'b'], { encoding: 'utf8', cwd }).stdout;
+  assert.match(from(root), /\nTests to run\n/);
+  assert.ok(from(path.dirname(root)).includes(`\nTests to run, from ${root}\n`), 'the command only works at the top of the project');
   assert.match(run('what-if', 'b', 'nope').stderr, /Nothing is called "nope"/);
   const lost = run('what-if', 'nope');
   assert.equal(lost.status, 2);
@@ -229,7 +232,7 @@ test('coding agents get the same answers over MCP', async (t) => {
   assert.deepEqual((await client.listTools()).tools.map((x) => x.name).sort(), ['check_changes', 'fault_lines', 'find_code', 'what_if']);
   assert.match((await call('check_changes', {})).text, /Nothing that can break has changed/);
   await write({ 'b.ts': SMALL['b.ts'].replace('return 1', 'return 4') });
-  assert.match((await call('check_changes', {})).text, /edited {2}b .*node --test a\.test\.ts/s);
+  assert.match((await call('check_changes', {})).text, /edited {2}b .*\nTests to run, from .*\n {2}node --test a\.test\.ts/s);
   assert.match((await call('find_code', { query: 'lone' })).text, /a\.ts#lonely {2}line 4/);
   assert.equal((await call('what_if', { name: 'missing' })).failed, true);
   assert.match((await call('what_if', { name: 'lonely' })).text, /^If lonely changed: 1 change, 0 other places could break/);

@@ -83,7 +83,7 @@ async function main(): Promise<void> {
     return console.log(values.json ? JSON.stringify(lines, null, 2) : describeLines(lines));
   }
   const report = command === 'check' ? await project.compare(values.base ?? 'HEAD') : await project.whatIf([...new Set((await Promise.all(names.map((n) => pickAll(project, n, here)))).flat())]);
-  console.log(values.json ? JSON.stringify(report, null, 2) : describe(report, limit, '. Raise --limit to see them'));
+  console.log(values.json ? JSON.stringify(report, null, 2) : describe(report, limit, '. Raise --limit to see them', await fs.realpath('.') === project.root ? '' : project.root));
   if (!values.strict) return;
   // Code that could not be read may have no test either, so a check that promises one must not let it through.
   if (report.unread.length > 0) console.error(`--strict failed: ${many(report.unread.length, 'changed code file')} could not be read, such as ${report.unread[0]}, so nobody can say whether a test reaches it`);

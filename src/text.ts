@@ -4,8 +4,8 @@ export const many = (n: number, word: string): string => `${n} ${word}${n === 1 
 export const label = (n: Node): string => (n.kind === 'file' ? `${n.file} (when loaded)` : n.name);
 const place = (n: Node): string => `${n.file}:${n.start}`;
 
-/** The report as plain text, for terminals and agents. Lists stop at `limit`, and `hint` says how to see the rest. */
-export function describe(r: Report, limit = 25, hint = ''): string {
+/** The report as plain text, for terminals and agents. Lists stop at `limit`, and `hint` says how to see the rest. `folder` is where the commands work, when that is not where the reader is. */
+export function describe(r: Report, limit = 25, hint = '', folder = ''): string {
   const out: string[] = [];
   const node = (id: string): Node => r.nodes[id]!;
   const more = (n: number): string[] => (n > limit ? [`  and ${n - limit} more${hint}`] : []);
@@ -23,7 +23,7 @@ export function describe(r: Report, limit = 25, hint = ''): string {
     }
   }
   if (r.unwatched.length) out.push('', 'No test reaches', ...r.unwatched.slice(0, limit).map((id) => `  ${label(node(id))}  ${place(node(id))}`), ...more(r.unwatched.length));
-  if (r.commands.length) out.push('', 'Tests to run', ...r.commands.map((c) => `  ${c}`));
+  if (r.commands.length) out.push('', `Tests to run${folder && `, from ${folder}`}`, ...r.commands.map((c) => `  ${c}`));
   if (r.untraced.length) out.push('', 'Also changed, but cannot be traced. Run every test if these matter', ...r.untraced.slice(0, limit).map((f) => `  ${f}`), ...more(r.untraced.length));
   if (r.warnings.length) out.push('', ...r.warnings.map((w) => `Warning: ${w}`));
   return out.join('\n');
