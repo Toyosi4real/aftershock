@@ -6,13 +6,20 @@ import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 
+/** Git tells its hooks which repository they run for. Left in place, that would win over the folder Aftershock was asked to read. */
+function settings(): NodeJS.ProcessEnv {
+  const { GIT_DIR, GIT_INDEX_FILE, GIT_COMMON_DIR, GIT_OBJECT_DIRECTORY, GIT_PREFIX, ...rest } = process.env;
+  // Somebody who names both folders, as people do for their dotfiles, means it.
+  return process.env.GIT_WORK_TREE ? process.env : rest;
+}
+
 /** Read-only Git, with the repository's own hooks and helpers switched off. */
 export async function git(root: string, ...args: string[]): Promise<string> {
   return gitWith({}, root, ...args);
 }
 
 async function gitWith({ env = {}, input }: { env?: NodeJS.ProcessEnv; input?: string }, root: string, ...args: string[]): Promise<string> {
-  const running = run('git', ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotePath=false', '--no-optional-locks', '-C', root, ...args], { maxBuffer: 1 << 28, env: { ...process.env, ...env } });
+  const running = run('git', ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotePath=false', '--no-optional-locks', '-C', root, ...args], { maxBuffer: 1 << 28, env: { ...settings(), ...env } });
   // Git may stop before it has read everything. Its own message says why, so a broken pipe has nothing to add.
   if (input !== undefined) running.child.stdin!.on('error', () => {}).end(input);
   return (await running).stdout;
