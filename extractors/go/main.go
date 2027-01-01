@@ -274,10 +274,28 @@ func (r *reader) words(u *unit, n ast.Node) string {
 	}
 }
 
+// orders returns the lines of a comment that tell the compiler what to do, such as "//go:embed page.html" and "//go:build linux".
+func orders(c *ast.CommentGroup) []string {
+	var out []string
+	if c != nil {
+		for _, line := range c.List {
+			if strings.HasPrefix(line.Text, "//go:") && !strings.HasPrefix(line.Text, "//go:generate") {
+				out = append(out, line.Text)
+			}
+		}
+	}
+	return out
+}
+
 func (r *reader) declare(p *pack) {
 	for _, u := range p.units {
 		var loose []string
 		isTest := strings.HasSuffix(u.name, "_test.go")
+		for _, c := range u.ast.Comments {
+			if c.Pos() < u.ast.Package {
+				loose = append(loose, orders(c)...)
+			}
+		}
 		for _, i := range u.ast.Imports {
 			// Nothing else names a package that is imported only for what it does when it loads, such as a database driver.
 			if i.Name != nil && i.Name.Name == "_" {
@@ -316,7 +334,7 @@ func (r *reader) declare(p *pack) {
 							continue
 						}
 						// Constants in a group can depend on their position, so the group's code counts.
-						own := r.words(u, s)
+						own := strings.Join(append(append(orders(d.Doc), orders(s.Doc)...), r.words(u, s)), "\n")
 						if d.Tok == token.CONST && len(s.Values) == 0 {
 							own = r.words(u, d)
 						}

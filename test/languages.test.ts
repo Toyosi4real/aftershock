@@ -472,3 +472,14 @@ test('Go: importing a package only for what it does when it loads is a change', 
   assert.deepEqual(r.changes.map((c) => c.id), ['shop.go#(file)']);
   assert.deepEqual(names(r, r.tests), ['TestF', 'TestNone']);
 });
+
+test('Go: a comment that tells the compiler which file to embed or when to build is code', async (t) => {
+  const code = (build: string, file: string): string => `// Words.\n\n//go:build ${build}\n\npackage shop\n\nimport _ "embed"\n\n// Page is a page.\n//\n//go:embed ${file}\nvar Page string\n\nfunc F() string { return Page }\n`;
+  const { project, write } = await repo(t, { ...GO, 'shop.go': code('linux', 'a.html') });
+  await write({ 'shop.go': code('linux', 'a.html').replace('Words', 'Other words').replace('is a page', 'is one page') });
+  assert.deepEqual((await project.compare()).changes, []);
+  await write({ 'shop.go': code('linux', 'b.html') });
+  assert.deepEqual((await project.compare()).changes.map((c) => c.node.name), ['Page']);
+  await write({ 'shop.go': code('!windows', 'a.html') });
+  assert.deepEqual((await project.compare()).changes.map((c) => c.node.name), ['(file)']);
+});
