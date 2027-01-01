@@ -135,7 +135,7 @@ function Findings({ report, selected, onPoint, onSelect }: { report: Report; sel
         setTab(next);
         e.currentTarget.querySelector<HTMLElement>(`#tab-${next}`)?.focus();
       }}>{([['code', 'Could break', code.length], ['tests', 'Tests', tests.length], ['changes', 'Changed', changed.length]] as const).map(([id, name, n]) => <button key={id} id={`tab-${id}`} role="tab" aria-selected={tab === id} aria-controls="reached" tabIndex={tab === id ? 0 : -1} onClick={() => setTab(id)}>{name} <b>{n}</b></button>)}</div>
-      <ul className="list" id="reached" role="tabpanel" aria-labelledby={`tab-${tab}`}>
+      <div className="list" id="reached" role="tabpanel" aria-labelledby={`tab-${tab}`}><ul>
         {lists[tab].map((h) => (
           <li key={h.id}><button className={selected === h.id ? 'on' : ''} onClick={() => onSelect(h.id)} onPointerEnter={() => onPoint(h.id)} onPointerLeave={() => onPoint(null)}>
             <i style={{ background: `var(--heat-${Math.min(6, h.distance)})` }} title={h.distance === 0 ? 'Changed' : `${many(h.distance, 'step')} away`}>{h.distance}</i>
@@ -143,7 +143,7 @@ function Findings({ report, selected, onPoint, onSelect }: { report: Report; sel
           </button></li>
         ))}
         {lists[tab].length === 0 && <li className="note">{tab === 'tests' ? 'No test leads here. A mistake would go unseen.' : 'Nothing here.'}</li>}
-      </ul>
+      </ul></div>
       {(report.commands.length > 0 || others.length > 0 || report.warnings.length > 0) && (
         <footer>
           {report.commands.length > 0 && <Commands commands={report.commands} />}
