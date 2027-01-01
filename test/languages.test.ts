@@ -509,3 +509,12 @@ test('Python: finds tests in a class that derives from the project\'s own test c
   const r = await project.whatIf(['tool.py#f']);
   assert.deepEqual([names(r, r.tests), r.totalTests], [['ToolSpec.test_f'], 1]);
 });
+
+test('Python: knows what the fields of a dataclass hold', async (t) => {
+  const store = (n: number): string => `class Store${n}:\n    def load(self):\n        return ${n}\n\n`;
+  const { project } = await repo(t, {
+    'shop.py': `from dataclasses import dataclass\n\n${[1, 2, 3, 4].map(store).join('')}@dataclass\nclass Shop:\n    store: Store2\n\n    def open(self):\n        return self.store.load()\n`,
+    'test_shop.py': 'from shop import Shop\n\ndef test_open(shop: Shop):\n    shop.open()\n'
+  });
+  assert.equal(reached(await project.whatIf(['shop.py#Store2.load']))['Shop.open'], '1');
+});

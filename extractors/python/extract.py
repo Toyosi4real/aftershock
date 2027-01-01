@@ -28,7 +28,7 @@ class Reader:
     def __init__(self, root, files):
         self.nodes, self.edges, self.warnings = {}, {}, []
         self.modules, self.names = {}, {}
-        self.classes = {}  # id -> {"methods": {}, "bases": [], "module": Module, "attrs": {}}
+        self.classes = {}  # id -> {"methods": {}, "bases": [], "module": Module, "attrs": {}, "members": [], "body": [], "id": id}
         self.methods = {}  # method name -> [ids]
         self.returns = {}  # function id -> (Module, annotation)
         self.fixtures = {}  # file -> {name: id}
@@ -168,7 +168,7 @@ class Reader:
         shell = ast.ClassDef(name=node.name, bases=node.bases, keywords=node.keywords, decorator_list=node.decorator_list, type_params=[],
                              body=[m for m in node.body if not isinstance(m, FUNCS + (ast.ClassDef,))])
         ident = self.add(module, node, name, "class", [shell])
-        info = self.classes[ident] = {"methods": {}, "bases": node.bases, "module": module, "attrs": {}, "members": members, "id": ident}
+        info = self.classes[ident] = {"methods": {}, "bases": node.bases, "module": module, "attrs": {}, "members": members, "body": node.body, "id": ident}
         pending.append((ident, ident, [shell]))
         case = any("TestCase" in ast.dump(b) for b in node.bases)
         is_test = is_test and (node.name.startswith("Test") or case) or case and bool(CASE_FILE.search(module.file))
@@ -217,7 +217,13 @@ class Reader:
         return False
 
     def find_attrs(self, cls):
-        """`self.x = Thing()` anywhere in a class tells us what `self.x` is."""
+        """`self.x = Thing()` anywhere in a class tells us what `self.x` is, and so does `x: Thing` at the top of it, as in a dataclass."""
+        top = Uses(self, cls["module"], None, None)
+        for n in cls["body"]:
+            for t in [n.target] if isinstance(n, ast.AnnAssign) else n.targets if isinstance(n, ast.Assign) else []:
+                what = top.annotation(n.annotation) if isinstance(n, ast.AnnAssign) else top.resolve(n.value)
+                if isinstance(t, ast.Name) and what and what[0] == "instance":
+                    cls["attrs"].setdefault(t.id, what)
         for m in cls["members"]:
             uses = Uses(self, cls["module"], None, cls["id"])
             uses.arguments(m)
