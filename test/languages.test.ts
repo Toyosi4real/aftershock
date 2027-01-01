@@ -35,7 +35,7 @@ test('TypeScript: finds tests whose names are worked out while they run, and tel
   assert.deepEqual(tests, ['c.name', 'named', 'page > adds', 'page > rests', 'unnamed test']);
   const r = await project.whatIf(['add.ts#add']);
   assert.deepEqual(names(r, r.tests).filter((n) => n !== 'page > rests'), ['c.name', 'named', 'page > adds', 'unnamed test']);
-  assert.deepEqual(r.commands, ['node --test add.test.ts page.spec.ts']);
+  assert.deepEqual(r.commands, ['node --test add.test.ts', 'npx playwright test page.spec.ts']);
 });
 
 test('TypeScript: overload signatures belong to the function they describe', async (t) => {

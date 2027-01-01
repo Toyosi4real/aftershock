@@ -9,6 +9,9 @@ const quote = (s: string): string => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.rep
  * brackets as a pattern, finds nothing and calls that a success. Jest does the same unless it is told that these are paths.
  */
 function named(command: string, file: string): string {
+  // Playwright takes an expression to search the paths with, and Bun part of a name unless it starts like a path.
+  if (command === 'npx playwright test') return file.replace(/[[\](){}+*?^$|\\]/g, '\\$&');
+  if (command === 'bun test') return `./${file}`;
   return command.startsWith('node ') ? file.replace(/[[*?]/g, '[$&]') : file;
 }
 
@@ -55,6 +58,20 @@ function runner(root: string, dir: string): string {
     } catch { /* no package.json */ }
     if (at === '.') return `node --test${flags}`;
   }
+}
+
+/**
+ * The runner a test file itself imports from. It goes before what the package names, since one package often has unit tests
+ * for one runner and browser tests for another, and neither can run the other's.
+ */
+function importedRunner(root: string, dir: string, file: string): string | undefined {
+  const found = [...read(path.join(root, file)).matchAll(/(?:\bfrom\s*|\brequire\(\s*)(['"])(@playwright\/test|bun:test|node:test|vitest|@jest\/globals|ava)\1/g)].map((m) => m[2]);
+  if (found.includes('@playwright/test')) return 'npx playwright test';
+  if (found.includes('bun:test')) return 'bun test';
+  if (found.includes('vitest')) return 'npx vitest run';
+  if (found.includes('@jest/globals')) return 'npx jest --runTestsByPath';
+  if (found.includes('ava')) return 'npx ava';
+  return found.includes('node:test') ? `node --test${nodeFlags(read(path.join(root, dir, 'package.json')))}` : undefined;
 }
 
 const read = (file: string): string => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
@@ -106,7 +123,7 @@ export function commandsFor(root: string, tests: Node[]): string[] {
       go.set(key, (go.get(key) ?? new Set()).add(t.name));
     } else {
       const dir = home(root, t.file, ['package.json']);
-      const command = runner(root, dir);
+      const command = importedRunner(root, dir, t.file) ?? runner(root, dir);
       add(dir, command, named(command, path.posix.relative(dir, t.file)));
     }
   }

@@ -47,7 +47,7 @@ test('JavaScript tests run with the runner their package names, or the one insta
   const tests = (await project.facts()).nodes.filter((n) => n.kind === 'test');
   assert.deepEqual(commandsFor(root, tests).sort(), [
     '(cd packages/app && npx vitest run test/app.test.ts)', '(cd packages/old && npx jest --runTestsByPath old.test.js)', '(cd packages/older && npx mocha test/older.test.js)',
-    '(cd packages/small && npx ava small.test.js)', 'npx vitest run tools/plain.test.ts'
+    '(cd packages/small && npx ava small.test.js)', 'node --test tools/plain.test.ts'
   ]);
 });
 
@@ -116,4 +116,15 @@ test('a test in a folder with brackets in its name is really run', async (t) => 
   assert.deepEqual(commands, ["(cd web && npx jest --runTestsByPath 'app/[id]/page.test.js')", "node --test 'app/[[]id]/page.test.mjs'"]);
   const ran = spawnSync(commands[1]!, { cwd: root, shell: true, encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined } });
   assert.match(ran.stdout, /pass 1\b/, ran.stdout + ran.stderr);
+});
+
+test('a test file is run with the runner it imports, whatever else the package uses', async (t) => {
+  const using = (from: string): string => `import { test } from '${from}';\ntest('works', () => {});\n`;
+  const { root, project } = await repo(t, {
+    'package.json': '{ "devDependencies": { "vitest": "^3.0.0", "@playwright/test": "^1.50.0" } }',
+    'src/unit.test.ts': using('vitest'), 'e2e/(shop)/buy.spec.ts': using('@playwright/test'), 'src/plain.test.ts': using('node:test'),
+    'src/bun.test.ts': using('bun:test'), 'src/global.test.ts': "test('works', () => {});\n"
+  });
+  const tests = (await project.facts()).nodes.filter((n) => n.kind === 'test');
+  assert.deepEqual(commandsFor(root, tests).sort(), ['bun test ./src/bun.test.ts', 'node --test src/plain.test.ts', "npx playwright test 'e2e/\\(shop\\)/buy.spec.ts'", 'npx vitest run src/global.test.ts src/unit.test.ts']);
 });
