@@ -438,3 +438,8 @@ test('TypeScript: brackets that only wrap a returned value are layout, but ones 
   await write({ 'a.tsx': 'export const A = (p: { on: boolean }) => p.on && <b />;\nexport function f(a: number) { return (a + 1) * 2; }\n' });
   assert.deepEqual((await project.compare()).changes.map((c) => c.node.name), ['f']);
 });
+
+test('JavaScript: knows the other names Mocha and Jasmine have for tests and groups', async (t) => {
+  const { project } = await repo(t, { 'a.test.js': "describe('shop', () => { context('open', () => { specify('sells', () => {}); xit('later', () => {}); }); fdescribe('now', () => { fit('only', () => {}); }); });\n" });
+  assert.deepEqual((await project.facts()).nodes.filter((n) => n.kind === 'test').map((n) => n.name), ['shop > open > sells', 'shop > open > later', 'shop > now > only']);
+});

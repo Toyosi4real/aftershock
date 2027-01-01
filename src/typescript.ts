@@ -3,8 +3,9 @@ import path from 'node:path';
 import ts from 'typescript';
 import type { Edge, Facts, Kind, Mention, Node } from './types.ts';
 
-const TEST_CALLS = new Set(['test', 'it']);
-const GROUP_CALLS = new Set(['describe', 'suite']);
+/** Mocha and Jasmine have other names for the same calls. The ones with an x or an f in front skip a test or run only that one. */
+const TEST_CALLS = new Set(['test', 'it', 'specify', 'fit', 'xit', 'xtest', 'xspecify']);
+const GROUP_CALLS = new Set(['describe', 'suite', 'context', 'fdescribe', 'xdescribe', 'xcontext']);
 /** Parts of a test library that are called through `test` but are not tests of their own. */
 const NOT_TESTS = /^(before|after|beforeEach|afterEach|beforeAll|afterAll|use|extend|step|mock|info|setTimeout|configure|expect)$/;
 const TEST_FILE = /(\.|-|_)(test|spec)\.[cm]?[jt]sx?$|(^|\/)(__tests__|tests?)\//;
