@@ -165,6 +165,8 @@ test('the command line answers, and --strict fails when changed code has no test
   assert.equal(typo.status, 2);
   assert.match(typo.stderr, /Unknown command "chek"/);
   assert.match(run('what-if').stderr, /Say what would change/);
+  assert.match(run('help').stdout, /^aftershock \[command\]/);
+  assert.match(run('--version').stdout, /^\d+\.\d+\.\d+\n$/);
   const wrong = run('check', '--stict');
   assert.deepEqual([wrong.status, wrong.stderr], [2, 'Unknown option "--stict". Try --help\n']);
   assert.equal(run('check', '--base').stderr, '--base needs a value, for example: --base main\n');

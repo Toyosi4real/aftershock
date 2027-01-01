@@ -23,7 +23,9 @@ Options
   --json             Print the full report as JSON
   --strict           Exit with 1 if changed code has no test, or could not be read
   --limit <number>   How many entries to list (default: 15 fault lines, or 25 in each list of a report)
-  --port <number>    Port for "open" (default: 4242)`;
+  --port <number>    Port for "open" (default: 4242)
+  --version          Print the version
+  --help             Print this`;
 
 const EXAMPLES: Record<string, string> = { '--repo': '--repo ~/code/my-project', '--base': '--base main', '--port': '--port 4300', '--limit': '--limit 5' };
 
@@ -34,7 +36,7 @@ function readArgs() {
   try {
     return parseArgs({
       allowPositionals: true,
-      options: { repo: { type: 'string', default: '.' }, base: { type: 'string' }, port: { type: 'string' }, limit: { type: 'string' }, json: { type: 'boolean' }, strict: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } }
+      options: { repo: { type: 'string', default: '.' }, base: { type: 'string' }, port: { type: 'string' }, limit: { type: 'string' }, json: { type: 'boolean' }, strict: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' } }
     });
   } catch (error) {
     // Node's own words here are about how to escape a dash, which is rarely the problem.
@@ -50,7 +52,8 @@ async function main(): Promise<void> {
   const { values, positionals } = readArgs();
   const [command = 'check', ...names] = positionals;
   const name = names[0];
-  if (values.help) return console.log(HELP);
+  if (values.help || command === 'help') return console.log(HELP);
+  if (values.version) return console.log((JSON.parse(await fs.readFile(path.join(import.meta.dirname, '../package.json'), 'utf8')) as { version: string }).version);
   if (!['check', 'what-if', 'fault-lines', 'open', 'mcp'].includes(command)) throw new Error(`Unknown command "${command}". Try --help`);
   // A branch typed after "check" would otherwise be ignored, and the answer would be about the wrong changes.
   if (command !== 'what-if' && command !== 'fault-lines' && name !== undefined) throw new Error(`"${command}" does not take "${name}".${command === 'check' ? ` To compare with a commit or branch, use --base ${name}` : ' Try --help'}`);
