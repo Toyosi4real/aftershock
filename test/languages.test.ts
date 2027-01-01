@@ -572,3 +572,8 @@ test('TypeScript: importing only a type does not load the file it is in', async 
   assert.deepEqual(await picked('shop.ts#start'), ['load']);
   assert.deepEqual(await picked('shop.ts#Shop'), ['type']);
 });
+
+test('a folder called build is read when it is among the sources, and not when it holds what was built', async (t) => {
+  const { project } = await repo(t, { 'src/build/plan.ts': 'export const plan = () => 1;\n', 'packages/a/src/cli/build/go.py': 'def go():\n    pass\n', 'build/out.js': 'var out = 1;\n', 'packages/a/dist/index.js': 'var index = 1;\n' });
+  assert.deepEqual([...new Set((await project.facts()).nodes.map((n) => n.file))].sort(), ['packages/a/src/cli/build/go.py', 'src/build/plan.ts']);
+});

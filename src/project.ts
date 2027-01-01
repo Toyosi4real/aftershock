@@ -14,7 +14,7 @@ import type { Change, Edge, FaultLines, Facts, Mention, Node, Report } from './t
 
 const EXTRACTORS = path.resolve(import.meta.dirname, '../extractors');
 const SCRIPT = /\.[cm]?[jt]sx?$/;
-const SKIP = /(^|\/)(node_modules|vendor|dist|build|testdata|\.venv|venv|site-packages)\/|\.d\.[cm]?ts$|\.min\.js$/;
+const SKIP = /(^|\/)(node_modules|vendor|testdata|\.venv|venv|site-packages)\/|(^|\/)(?<!(^|\/)src\/(.*\/)?)(dist|build)\/|\.d\.[cm]?ts$|\.min\.js$/;
 /** Changes to these cannot break running code, so they are not worth a warning. */
 const HARMLESS = /(?<!(^|\/)[^/]*(requirements|constraints)[^/]*)\.txt$|\.(md|mdx|png|jpe?g|gif|svg|webp|ico|pdf|woff2?)$|(^|\/)(LICENSE|\.gitignore|\.editorconfig)$/i;
 const MAX_BYTES = 1 << 20;
