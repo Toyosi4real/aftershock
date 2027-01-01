@@ -27,7 +27,7 @@ export function createServer(project: Project, dist = DIST): http.Server {
       ]);
       const nodes = [...graph.nodes.values()];
       return {
-        name: path.basename(project.root), version, code: nodes.filter((n) => n.kind !== 'test' && n.kind !== 'file').length, tests: nodes.filter((n) => n.kind === 'test').length,
+        name: path.basename(project.root), root: project.root, version, code: nodes.filter((n) => n.kind !== 'test' && n.kind !== 'file').length, tests: nodes.filter((n) => n.kind === 'test').length,
         files: new Set(nodes.map((n) => n.file)).size, branch: branch.trim(), branches: refs.split('\n').filter(Boolean),
         commits: log.split('\n').filter(Boolean).map((l) => ({ id: l.slice(0, l.indexOf('\t')), title: l.slice(l.indexOf('\t') + 1) }))
       };

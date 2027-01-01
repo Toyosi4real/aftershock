@@ -260,6 +260,7 @@ test('the server only answers this computer and only shows code it has read', as
   await fs.writeFile(path.join(root, 'long.ts'), `export function long() {\n${'  1;\n'.repeat(500)}}\n`);
   const long = JSON.parse((await get('/api/code?id=long.ts%23long')).slice(0, -4)) as { first: number; lines: string[]; more: number };
   assert.deepEqual([long.first, long.lines.length, long.more], [1, 400, 102]);
+  assert.equal((JSON.parse((await get('/api/info')).slice(0, -4)) as { root: string }).root, root);
   assert.match(await get('/api/info', 'evil.example'), /403$/);
   for (const url of ['/api/code?id=.env', '/../../src/cli.ts', '/..%2f..%2fpackage.json', '/api/constructor']) assert.match(await get(url), /40[04]$/, url);
   assert.match(await get('/api/changes?base=nope'), /does not know \\"nope\\".*400$/s);

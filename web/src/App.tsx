@@ -100,7 +100,7 @@ export function App() {
       {(lost || error) && <p className="error" role="alert">{lost || error}</p>}
       {report && (ranking ? lines !== null : !calm) && <Quake report={report} selected={selected} pointed={pointed} onPoint={setPointed} onSelect={setSelected} />}
       {ranking && lines && <Lines all={lines} at={chosen} onPick={(id) => go({ lines: id })} onOpen={(id) => go({ ids: [id] })} />}
-      {report && !calm && !ranking && <Findings report={report} selected={selected} onPoint={setPointed} onSelect={setSelected} />}
+      {report && !calm && !ranking && <Findings report={report} root={info?.root ?? ''} selected={selected} onPoint={setPointed} onSelect={setSelected} />}
       {report && calm && info && <Calm info={info} lines={lines} since={since ?? 'HEAD'} untraced={report.untraced} unread={report.unread} warnings={report.warnings} onPick={(id) => go({ lines: id })} />}
       {(ranking ? !lines : !report) && !error && !lost && <p className="loading">Reading the code...</p>}
       {report && selected && report.nodes[selected] && <Detail report={report} id={selected} onSelect={setSelected} onWhatIf={(id) => go({ ids: [id] })} onClose={() => setSelected(null)} />}
@@ -109,7 +109,7 @@ export function App() {
   );
 }
 
-function Findings({ report, selected, onPoint, onSelect }: { report: Report; selected: string | null; onPoint(id: string | null): void; onSelect(id: string): void }) {
+function Findings({ report, root, selected, onPoint, onSelect }: { report: Report; root: string; selected: string | null; onPoint(id: string | null): void; onSelect(id: string): void }) {
   const [tab, setTab] = useState<Tab>('code');
   const kindOf = (id: string) => report.nodes[id]!.kind;
   const code = report.hits.filter((h) => h.distance > 0 && kindOf(h.id) !== 'test');
@@ -146,7 +146,7 @@ function Findings({ report, selected, onPoint, onSelect }: { report: Report; sel
       </ul></div>
       {(report.commands.length > 0 || others.length > 0 || report.warnings.length > 0) && (
         <footer>
-          {report.commands.length > 0 && <Commands commands={report.commands} />}
+          {report.commands.length > 0 && <Commands commands={report.commands} root={root} />}
           {others.length > 0 && <p className="note" title={others.join('\n')}>{many(others.length, 'other changed file')} cannot be traced, such as {others[0]}.</p>}
           {report.warnings.map((w) => <p key={w} className="note">{w}</p>)}
         </footer>
@@ -155,7 +155,7 @@ function Findings({ report, selected, onPoint, onSelect }: { report: Report; sel
   );
 }
 
-function Commands({ commands }: { commands: string[] }) {
+function Commands({ commands, root }: { commands: string[]; root: string }) {
   const [said, setSaid] = useState('');
   const shown = useRef<HTMLPreElement>(null);
   const text = commands.join('\n');
@@ -171,6 +171,7 @@ function Commands({ commands }: { commands: string[] }) {
     <div className="run">
       <pre ref={shown}>{text}</pre>
       <button className="main" onClick={copy}><span aria-live="polite">{said || 'Copy test command'}</span></button>
+      <p className="note">Run it in {root}</p>
     </div>
   );
 }

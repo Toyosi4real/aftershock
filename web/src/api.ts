@@ -1,6 +1,6 @@
 import type { FaultLines, Node, Report } from '../../src/types.ts';
 
-export interface Info { name: string; version: string; code: number; tests: number; files: number; /** The branch that is checked out, or nothing when none is. */ branch: string; branches: string[]; commits: { id: string; title: string }[] }
+export interface Info { name: string; /** The top of the project, where the test commands work. */ root: string; version: string; code: number; tests: number; files: number; /** The branch that is checked out, or nothing when none is. */ branch: string; branches: string[]; commits: { id: string; title: string }[] }
 export interface Code { first: number; lines: string[]; /** Lines left out because the code is long. */ more: number }
 /** What the map is about: real changes since a commit, an imagined change, or the fault lines with one of them chosen. */
 export type Focus = { base: string } | { ids: string[] } | { lines: string | null };
