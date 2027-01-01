@@ -297,3 +297,16 @@ test('deleting a file breaks every test in the files that still load it', async 
   assert.deepEqual(r.changes.filter((c) => c.node.kind === 'file').map((c) => `${c.kind} ${c.node.file}`).sort(), ['removed setup.ts', 'removed tool.ts']);
   assert.deepEqual(names(r, r.tests), ['after setup', 'beside it', 'stops using it', 'uses it']);
 });
+
+test('Python: an import that nothing else in the file names is code, for what it loads or hands on', async (t) => {
+  const { project, write } = await repo(t, {
+    'plugin.py': 'print("loaded")\n', 'tool.py': 'def f():\n    return 1\n', 'shop/__init__.py': 'from .a import g\n',
+    'shop/a.py': 'def g():\n    return 1\n', 'shop/b.py': 'def g():\n    return 2\n',
+    'test_all.py': 'from shop import g\nfrom tool import f\n\ndef test_f():\n    f()\n\ndef test_g():\n    g()\n'
+  });
+  const edited = async (): Promise<string[]> => (await project.compare()).changes.map((c) => c.id);
+  await write({ 'tool.py': 'import plugin\n\ndef f():\n    return 1\n' });
+  assert.deepEqual(await edited(), ['tool.py#(file)']);
+  await write({ 'tool.py': 'def f():\n    return 1\n', 'shop/__init__.py': 'from .b import g\n' });
+  assert.deepEqual(await edited(), ['shop/__init__.py#(file)']);
+});

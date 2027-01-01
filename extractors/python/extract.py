@@ -60,18 +60,18 @@ class Reader:
         for module, owner, cls, body in self.todo:
             Uses(self, module, owner, cls).run(body)
 
-    def add(self, module, node, name, kind, own):
+    def add(self, module, node, name, kind, own, also=()):
         ident = "%s#%s" % (module.file, name)
         n = 2
         while ident in self.nodes:
             ident, n = "%s#%s~%d" % (module.file, name, n), n + 1
         first = min([getattr(node, "lineno", 1)] + [d.lineno for d in getattr(node, "decorator_list", [])])
         last = getattr(node, "end_lineno", None) or max([1] + [getattr(s, "end_lineno", 1) for s in getattr(node, "body", [])])
-        self.nodes[ident] = {"id": ident, "file": module.file, "name": name, "kind": kind, "start": first, "end": last, "hash": self.digest(module, own)}
+        self.nodes[ident] = {"id": ident, "file": module.file, "name": name, "kind": kind, "start": first, "end": last, "hash": self.digest(module, own, also)}
         return ident
 
-    def digest(self, module, own):
-        text = []
+    def digest(self, module, own, also=()):
+        text = list(also)
         for part in own:
             text.append(ast.dump(strip_doc(part)))
             text.extend(sorted({module.origins[n.id] for n in ast.walk(part) if isinstance(n, ast.Name) and n.id in module.origins}))
@@ -138,7 +138,10 @@ class Reader:
         # Words at the top of a file are a comment, like the ones at the top of a function.
         if rest and rest[0] is module.tree.body[0] and is_doc(rest[0]):
             rest = rest[1:]
-        whole = self.add(module, module.tree, "(file)", "file", rest)
+        # A name that is imported and never said here is there for others to import, or for what its file does when it loads.
+        said = {n.id for n in ast.walk(module.tree) if isinstance(n, ast.Name)}
+        unsaid = sorted("%s as %s" % (module.origins.get(name, source), name) for source, name in brought(module.tree.body) if name not in said)
+        whole = self.add(module, module.tree, "(file)", "file", rest, unsaid)
         module.whole = whole
         module.own = [i for i, _, _ in pending]
         self.nodes[whole]["start"] = 1
@@ -437,6 +440,16 @@ def flatten(body):
             yield from flatten(getattr(node, "orelse", []))
         else:
             yield node
+
+
+def brought(body):
+    """What the imports at the top of a file bring in: the name of the module, and the name it gets here."""
+    for node in flatten(body):
+        if isinstance(node, ast.Import):
+            yield from ((a.name, a.asname or a.name.split(".")[0]) for a in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = "." * node.level + (node.module or "")
+            yield from ((base, "*") if a.name == "*" else ("%s.%s" % (base, a.name), a.asname or a.name) for a in node.names)
 
 
 def head(value):
